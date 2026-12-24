@@ -69,7 +69,11 @@ def test_a_route_goes_across_as_authored_and_is_mirrored_when_drawn():
 
     def relative(a):
         return [(x - a.player.x, y - a.player.y) for x, y in a.absolute_waypoints()]
-    assert relative(after) == pytest.approx([(-dx, dy) for dx, dy in relative(before)])
+    # One point at a time: pytest.approx takes a flat pair, not a list of pairs.
+    mirrored = [(-dx, dy) for dx, dy in relative(before)]
+    assert len(relative(after)) == len(mirrored)
+    for got, want in zip(relative(after), mirrored):
+        assert got == pytest.approx(want)
 
 
 # ── The quarterback ───────────────────────────────────────────────────────────
