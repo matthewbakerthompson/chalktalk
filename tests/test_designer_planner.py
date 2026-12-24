@@ -98,3 +98,23 @@ def test_sha256_hmac_and_key_stretching_match_python():
         assert mac == hmac.new(b"key", m.encode(), hashlib.sha256).hexdigest()
     assert js[-1][0] == K.key_bytes("K7QM2XRA9FPDHW4C").hex()
 
+
+def test_the_play_sheet_shows_the_concept_python_names():
+    """The page draws the line `views.play_view` sends; it has no concept table of its own."""
+    from chalktalk.designer import views
+    sent = [views.play_view(passing.smash()), views.play_view(running.inside_zone())]
+    body = ("const els = {};"
+            " document.getElementById = id => els[id]"
+            " || (els[id] = {appendChild() {}, hidden: false, textContent: ''});"
+            " play = __book.plays[0];"
+            f" const sent = {json.dumps(sent)}; const out = [];"
+            " for (const view of sent){"
+            "   ask = () => view; renderPlayView();"
+            "   out.push([els.pConcept.hidden, els.pConcept.textContent]); }"
+            " return out;")
+    shown, hidden = _js(_book(), body)
+    assert shown == [False, "Smash · vertical stretch on the corner · intermediate · built for Cover 2"]
+    assert hidden == [True, ""]
+    with open(designer._TEMPLATE, encoding="utf-8") as fh:
+        assert "conceptOf" not in fh.read()
+

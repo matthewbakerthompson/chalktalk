@@ -438,6 +438,7 @@ def cmd_scout(args: argparse.Namespace) -> int:
 
     blocks = [
         ("What a scout sees", list(r.notes)),
+        ("Breakers", [line for x in r.breakers for line in (x.tendency, f"  {x.answer()}")]),
         ("By down", [f"{s.label:<10} {s.on} of {s.calls} on schedule, {per_call(s.yards, s.calls)} a call"
                      for s in r.by_down]),
         ("What is working", [f"{per_call(l.yards, l.calls):>5} a call  {l.call} ({l.calls} calls)"

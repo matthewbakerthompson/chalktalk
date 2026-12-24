@@ -6,6 +6,7 @@ from chalktalk import planner as P
 from chalktalk.catalog import passing, running
 from chalktalk.models import (DriveState, GamePlan, Outcome, PlanSection, Playbook, Role, Snap,
                               When)
+from chalktalk.models import situation as S
 from chalktalk.models.situation import Hash
 from chalktalk.scout import EXPLOSIVE, report
 
@@ -119,6 +120,41 @@ def test_two_looks_together_when_neither_says_it_alone():
     assert [n for n in r.notes if "a scout sees it" in n] == [
         "Overall, you have run 20 of 24: a scout sees it",
         "On 2nd & 7+, from the left hash, you have thrown 4 of 4: a scout sees it"]
+
+
+def test_each_tendency_lists_what_in_the_book_breaks_it():
+    b = book()
+    log = [play(b, pid, gain=9, state=at(2, 8, 70, "L"))
+           for pid in ("mesh-concept", "y-cross", "four-verticals", "y-cross")] \
+        + [play(b, "inside-zone", gain=3, state=at(2, 8, 70, "R")) for _ in range(4)] \
+        + [play(b, "inside-zone", gain=3, state=at(1, 10, 70, "L")) for _ in range(4)]
+    r = report(b, log)
+    by = {x.by: x for x in r.breakers}
+    # Nothing in this book throws from I-Form Pro Right: that is worth knowing at the half.
+    assert by["formation"].tendency == "From I-Form Pro Right, you have run 8 of 8"
+    assert (by["formation"].plays, by["formation"].missing) == (
+        [], "Nothing in the book throws from I-Form Pro Right")
+    # Where the half has only thrown, the runs that fit the plan there.
+    pair = by["down+hash"]
+    assert pair.tendency == "On 2nd & 7+, from the left hash, you have thrown 4 of 4"
+    assert pair.plays == ["inside-zone", "speed-sweep", "power-right"] and not pair.missing
+    # A play placed for another down doesn't fit: 2nd & long isn't Power's 3rd & short.
+    placed = book()
+    placed.plays[-1] = tag(placed.plays[-1], situation=S.Situation(down=3, distance=2))
+    assert "power-right" not in {x.by: x for x in report(placed, log).breakers}["down+hash"].plays
+    # The whole half has nothing to break from.
+    r = report(b, [play(b, "inside-zone", gain=3) for _ in range(4)])
+    assert [t.by for t in r.leans] == ["overall"] and r.breakers == []
+
+
+def test_a_breaker_says_what_to_call_or_what_is_missing():
+    from chalktalk.scout import Breaker
+    assert Breaker(tendency="t", by="hash", calls=["Mesh", "Stick"]).answer() == "Mesh, Stick"
+    # A long list is cut to what fits a line on the sheet.
+    many = Breaker(tendency="t", by="hash", calls=["A", "B", "C", "D", "E", "F"])
+    assert many.answer() == "A, B, C, D and 2 more" and many.answer(most=5) == "A, B, C, D, E and 1 more"
+    gap = Breaker(tendency="t", by="formation", missing="Nothing in the book throws from I-Form Pro Right")
+    assert gap.answer() == "Nothing in the book throws from I-Form Pro Right"
 
 
 def test_downs_and_spots_are_named_by_the_plans_own_sections():

@@ -18,15 +18,18 @@ and any two of those together. A look is said out loud only when nothing
 broader already says the same thing: 6 of 6 from I-Form is the note, not also
 6 of 6 in 21 personnel when I-Form is the only 21 look.
 
-The browser carries a twin, and a test holds the two together.
+The planner reads the same tendencies back (`against`): in the Game panel, a
+call that breaks the strongest tendency it would be seen from comes up, and
+one the defense would expect goes down. The halftime sheet lists, under each
+tendency it calls out, the calls in the book that break it (`Report.breakers`).
 """
 from __future__ import annotations
 
 from pydantic import BaseModel
 
-from .models.gameplan import DEFAULT_SECTIONS, GamePlan, Outcome, Snap
+from .models.gameplan import DEFAULT_SECTIONS, DriveState, GamePlan, Outcome, Snap
 from .models.play import Play, Playbook, PlayType
-from .planner import advance, is_success, openers, plan_of, starters
+from .planner import advance, is_success, openers, plan_of, sections, starters
 
 # A gain that changes a drive, by the level's own yardstick: the numbers high
 # school staffs chart, and the ones the planner already calls on schedule.
@@ -82,6 +85,25 @@ class PlayLine(BaseModel):
     on: int
 
 
+class Breaker(BaseModel):
+    """A tendency the half has said, and the plays in the book that break it:
+    the other kind, from the same formation or personnel when the tendency
+    names one, and in a section of the plan that fits where it showed."""
+    tendency: str                  # "From I-Form Pro Right, you have run 6 of 6"
+    by: str
+    plays: list[str] = []          # play ids, in book order
+    calls: list[str] = []          # their calls, each once
+    missing: str = ""              # "Nothing in the book throws from I-Form Pro Right"
+
+    def answer(self, most: int = 4) -> str:
+        """What to call against it, as a sheet says it: the first few calls and
+        how many more there are, or what the book is missing."""
+        if not self.calls:
+            return self.missing
+        more = len(self.calls) - most
+        return ", ".join(self.calls[:most]) + (f" and {more} more" if more > 0 else "")
+
+
 class Report(BaseModel):
     game: str = ""
     snaps: int = 0                 # snaps that counted (penalties don't)
@@ -93,7 +115,9 @@ class Report(BaseModel):
     explosives: list[PlayLine] = []
     best: list[PlayLine] = []
     tendencies: list[Tendency] = []   # every look called often enough to read, by dimension
+    leaning: list[Tendency] = []      # every look that is a tendency, one look or two, said or not
     leans: list[Tendency] = []        # the ones a scout picks out, in the order of the notes
+    breakers: list[Breaker] = []      # for each of those but the whole half, what breaks it
     ready: list[str] = []          # a series whose base has been shown
     unused: list[str] = []         # the script, the starters and the favorites left
     notes: list[str] = []
@@ -111,11 +135,10 @@ def _line(p: Play, pid: str) -> PlayLine:
     return PlayLine(play=pid, call=p.call if p else pid, calls=0, yards=0, on=0)
 
 
-def _looks(plan: GamePlan, snap: Snap, p: Play) -> list[tuple[str, str]]:
-    """Every look one snap was called from, in `DIMENSIONS` order. The down and
-    the spot are named by the plan's own sections, so a tendency points at the
-    part of the call sheet that breaks it."""
-    st = snap.before
+def _looks(plan: GamePlan, st: DriveState, p: Play) -> list[tuple[str, str]]:
+    """Every look a call from `st` is seen from, in `DIMENSIONS` order. The down
+    and the spot are named by the plan's own sections, so a tendency points at
+    the part of the call sheet that breaks it."""
     hash_ = st.hash_mark.value if st.hash_mark else None
     mode = st.mode.value if st.mode else None
     sections = plan.sections or DEFAULT_SECTIONS
@@ -135,7 +158,18 @@ def _looks(plan: GamePlan, snap: Snap, p: Play) -> list[tuple[str, str]]:
     return out
 
 
-def _say(parts: list[tuple[str, str]]) -> str:
+def _seen_from(plan: GamePlan, st: DriveState, p: Play) -> dict[str, list[tuple[str, str]]]:
+    """The whole half, each look, and each two looks a call from `st` is seen
+    from, keyed "by|look" the way `Tendency` names them."""
+    one = _looks(plan, st, p)
+    every = [[]] + [[x] for x in one] + [
+        [a, b] for i, a in enumerate(one) for b in one[i + 1:]
+        if (a[0], b[0]) != ("formation", "personnel")]
+    return {f"{'+'.join(b for b, _ in these) or 'overall'}|"
+            f"{', '.join(x for _, x in these) or 'Overall'}": these for these in every}
+
+
+def _say(parts: list[tuple[str, str]], capital: bool = True) -> str:
     """A look the way a scout puts it: "From Trips Right, on 3rd & 7+"."""
     words = {"formation": "from {}", "personnel": "in {}", "down": "on {}"}
     said = []
@@ -147,13 +181,49 @@ def _say(parts: list[tuple[str, str]]) -> str:
         else:
             said.append(words[by].format(look))
     text = ", ".join(said) or "overall"
-    return text[0].upper() + text[1:]
+    return text[0].upper() + text[1:] if capital else text
 
 
 def _lean(t: Tendency) -> tuple[str, int] | None:
     """Which way a look leans, and how many calls say so, once it is a tendency."""
     what, n = ("thrown", t.passes) if t.passes > t.runs else ("run", t.runs)
     return (what, n) if t.calls >= TENDENCY_CALLS and n / t.calls >= TENDENCY_SHARE else None
+
+
+def _told(t: Tendency, parts: list[tuple[str, str]], capital: bool = True) -> str:
+    """A tendency as a scout tells it: "From Trips Right, you have thrown 5 of 5"."""
+    what, n = _lean(t)
+    return f"{_say(parts, capital)}, you have {what} {n} of {t.calls}"
+
+
+def against(leaning: list[Tendency], plan: GamePlan, state: DriveState,
+            p: Play) -> tuple[bool, str] | None:
+    """
+    The tendency a defense keys on when `p` is called from `state`: whether
+    the call breaks it, and the tendency as a scout tells it. None when no look
+    this call is seen from is a tendency.
+
+    Every look in `Report.leaning` counts, said at halftime or not: after four
+    runs from I-Form on 1st & 10 the sheet says only "Overall", and a pass from
+    Trips on 1st & 10 still breaks what the defense has seen on 1st & 10. The
+    whole half never counts; the reason names a look the defense can key on.
+    When the looks lean different ways, the strongest is the one keyed on: the
+    larger share, then the more calls, then the first listed.
+    """
+    here = _seen_from(plan, state, p)
+    best = parts = None
+    for t in leaning:
+        key = f"{t.by}|{t.look}"
+        if t.by == "overall" or key not in here:
+            continue
+        if best is not None:
+            mine, theirs = _lean(t)[1] * best.calls, _lean(best)[1] * t.calls
+            if mine < theirs or (mine == theirs and t.calls <= best.calls):
+                continue
+        best, parts = t, here[key]
+    if best is None:
+        return None
+    return (_lean(best)[0] == "run") != (_kind(p) == "run"), _told(best, parts, capital=False)
 
 
 def report(book: Playbook, log: list[Snap] | None = None) -> Report:
@@ -169,6 +239,7 @@ def report(book: Playbook, log: list[Snap] | None = None) -> Report:
     looks: dict[str, Tendency] = {}             # keyed "by|look"
     parts: dict[str, list[tuple[str, str]]] = {}
     covers: dict[str, set[int]] = {}            # the snaps each look was called on
+    last: dict[str, DriveState] = {}            # where each look was last called from
     plays: dict[str, PlayLine] = {}
     called: set[str] = set()
     for snap in log:
@@ -196,15 +267,9 @@ def report(book: Playbook, log: list[Snap] | None = None) -> Report:
             out.thirds.calls += 1
             out.thirds.on += 1 if (after.down == 1 or after.over == "touchdown") else 0
         if p is not None:
-            one = _looks(plan, snap, p)
-            every = [[]] + [[x] for x in one] + [
-                [a, b] for i, a in enumerate(one) for b in one[i + 1:]
-                if (a[0], b[0]) != ("formation", "personnel")]
-            for these in every:
-                by = "+".join(b for b, _ in these) or "overall"
-                look = ", ".join(x for _, x in these) or "Overall"
-                key = f"{by}|{look}"
+            for key, these in _seen_from(plan, snap.before, p).items():
                 if key not in looks:
+                    by, look = key.split("|", 1)
                     looks[key] = Tendency(look=look, by=by, calls=0, runs=0, passes=0)
                     parts[key], covers[key] = these, set()
                 tend = looks[key]
@@ -215,6 +280,7 @@ def report(book: Playbook, log: list[Snap] | None = None) -> Report:
                 else:
                     tend.passes += 1
                 covers[key].add(out.snaps)
+                last[key] = snap.before
             line = plays.setdefault(snap.play, _line(p, snap.play))
             line.calls += 1
             line.yards += gain
@@ -241,7 +307,34 @@ def report(book: Playbook, log: list[Snap] | None = None) -> Report:
         _lean(looks[u])[0] == _lean(looks[k])[0] and covers[u] >= covers[k]
         and (len(covers[u]) > len(covers[k]) or j < i)
         for j, u in enumerate(leaning) if u != k)]
+    out.leaning = [looks[k] for k in leaning]
     out.leans = [looks[k] for k in said]
+
+    # What breaks each one: the other kind, from the look it names, and fitting
+    # the plan where the tendency last showed.
+    placed = sections(book)
+    for k in said:
+        if not parts[k]:
+            continue
+        runs = _lean(looks[k])[0] == "run"
+        named = dict(parts[k])
+        st = last[k]
+        hash_ = st.hash_mark.value if st.hash_mark else None
+        mode = st.mode.value if st.mode else None
+        fits = {i for s, ids in placed
+                if s.when.matches(st.down, st.distance, st.yard_line, hash_, mode) for i in ids}
+        where = any(by in ("down", "hash", "field") for by, _ in parts[k])
+        hits = [p for p in book.plays
+                if (_kind(p) == "run") != runs
+                and named.get("formation", p.formation.name) == p.formation.name
+                and named.get("personnel", f"{p.formation.personnel} personnel")
+                == f"{p.formation.personnel} personnel"
+                and (not where or p.id in fits)]
+        out.breakers.append(Breaker(
+            tendency=_told(looks[k], parts[k]), by=looks[k].by,
+            plays=[p.id for p in hits], calls=list(dict.fromkeys(p.call for p in hits)),
+            missing="" if hits else
+            f"Nothing in the book {'throws' if runs else 'runs'} {_say(parts[k], capital=False)}"))
 
     # What the staff has set up, and what it has not used.
     shown: dict[str, int] = {}
@@ -273,9 +366,7 @@ def report(book: Playbook, log: list[Snap] | None = None) -> Report:
     if out.thirds.calls:
         out.notes.append(f"{out.thirds.on} of {out.thirds.calls} on third down")
     for k in said:
-        what, n = _lean(looks[k])
-        out.notes.append(f"{_say(parts[k])}, you have {what} {n} of {looks[k].calls}: "
-                         f"a scout sees it")
+        out.notes.append(f"{_told(looks[k], parts[k])}: a scout sees it")
     for seen in out.by_look:
         if seen.calls >= TENDENCY_CALLS:
             out.notes.append(f"vs {seen.label}: {seen.on} of {seen.calls} on schedule")
@@ -287,4 +378,4 @@ def report(book: Playbook, log: list[Snap] | None = None) -> Report:
 
 
 __all__ = ["EXPLOSIVE", "TENDENCY_CALLS", "TENDENCY_SHARE", "DIMENSIONS", "HASHES", "FIELD",
-           "FIELD_WORDS", "Split", "Tendency", "PlayLine", "Report", "report"]
+           "FIELD_WORDS", "Split", "Tendency", "PlayLine", "Breaker", "Report", "report", "against"]

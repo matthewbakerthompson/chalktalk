@@ -70,6 +70,29 @@ def test_a_finished_drive_stays_finished():
     assert P.advance(over, Outcome.GAIN, 5) == over
 
 
+@pytest.mark.parametrize("start,outcome,gain,line", [
+    (dict(), Outcome.GAIN, 3.5, 71),                     # a half goes to the line ahead of the ball
+    (dict(), Outcome.GAIN, 3.2, 72),
+    (dict(), Outcome.GAIN, 4.0, 71),                     # a whole gain that arrives as a float
+    (dict(yard_line=7), Outcome.GAIN, 6.6, 1),           # short of the goal line is not on it
+    (dict(yard_line=96), Outcome.SACK, 3.6, 99),         # and short of a safety is not one
+    (dict(yard_line=95), Outcome.PENALTY_US, 2.5, 97),   # half the distance
+    (dict(down=3, distance=8, yard_line=9), Outcome.PENALTY_THEM, 4.5, 4),
+])
+def test_the_spot_is_always_a_whole_yard_line(start, outcome, gain, line):
+    after = P.advance(DriveState(**start), outcome, gain)
+    assert (after.yard_line, type(after.yard_line)) == (line, int)
+    assert not after.over
+    # The state goes into the game log, so it has to save and load.
+    assert DriveState.model_validate_json(after.model_dump_json()) == after
+
+
+def test_first_and_goal_is_counted_from_the_line_the_ball_is_marked_at():
+    after = P.advance(DriveState(yard_line=20), Outcome.GAIN, 13.3)     # the 6.7, marked at the 7
+    assert (after.down, after.distance, after.yard_line) == (1, 7, 7)
+    assert after.label().startswith("1st & Goal")
+
+
 @pytest.mark.parametrize("level,down,distance,gain,ok", [
     (Level.NFL, 1, 10, 4, False),     # 45% of 10 needs 5 whole yards
     (Level.NFL, 1, 10, 5, True),
@@ -483,6 +506,75 @@ def test_the_scout_counts_the_half_against_each_look():
     assert [(s.label, s.calls, s.on) for s in r.by_look] == [("Cover 3", 4, 3), ("Cover 1", 1, 0)]
     assert "vs Cover 3: 3 of 4 on schedule" in r.notes     # one call is not a trend
     assert not any("vs Cover 1" in n for n in r.notes)
+
+
+# ── tendency breakers ────────────────────────────────────────────────────────
+
+def _at(down=1, distance=10, yard_line=70, hash_mark=None, **kw):
+    return DriveState(down=down, distance=distance, yard_line=yard_line,
+                      hash_mark=Hash(hash_mark) if hash_mark else None, **kw)
+
+
+def _reasons(b, state, log):
+    return {s.play: {(r.points, r.text) for r in s.reasons} for s in P.suggest(b, state, log, k=20)}
+
+
+def test_the_play_that_breaks_a_tendency_comes_up_and_the_expected_one_goes_down():
+    b = book()
+    # 2nd & long is half and half, and so is the left hash; together, all pass.
+    log = [snap(_at(2, 8, hash_mark="L"), pid, 9)
+           for pid in ("mesh-concept", "y-cross", "four-verticals", "stick")] \
+        + [snap(_at(2, 8, hash_mark="R"), "inside-zone", 3) for _ in range(4)] \
+        + [snap(_at(1, 10, hash_mark="L"), "inside-zone", 3) for _ in range(4)]
+    told = "on 2nd & 7+, from the left hash, you have thrown 4 of 4"
+    got = _reasons(b, _at(2, 8, hash_mark="L", snap=1), log)
+    assert (2, f"Breaks a tendency: {told}") in got["speed-sweep"]
+    assert (-1, f"They'll expect it: {told}") in got["mesh-concept"]
+    # Inside zone is seen from both: I-Form has run 8 of 8, and that is the
+    # stronger tell, so it is the one the defense keys on.
+    iz = {text for _, text in got["inside-zone"] if "tendency" in text or "expect" in text}
+    assert iz == {"They'll expect it: from I-Form Pro Right, you have run 8 of 8"}
+    # From the right hash, the left hash's tendency is not in play.
+    got = _reasons(b, _at(2, 8, hash_mark="R", snap=1), log)
+    assert not any("left hash" in text for reasons in got.values() for _, text in reasons)
+
+
+def test_a_tendency_counts_whether_the_halftime_sheet_says_it_or_not():
+    b = book()
+    log = [snap(_at(), "inside-zone", 3) for _ in range(4)]
+    # The sheet says only "Overall": every one of those looks is the same four snaps.
+    from chalktalk.scout import report
+    assert [t.by for t in report(b, log).leans] == ["overall"]
+    got = _reasons(b, _at(snap=4), log)
+    # A pass from another formation still breaks what the defense has seen on 1st & 10.
+    assert (2, "Breaks a tendency: on 1st & 10, you have run 4 of 4") in got["mesh-concept"]
+    assert (-1, "They'll expect it: from I-Form Pro Right, you have run 4 of 4") in got["inside-zone"]
+    # The whole half is never the reason.
+    assert not any("overall" in text for reasons in got.values() for _, text in reasons)
+
+
+def test_one_tell_a_play_and_the_strongest_one():
+    b = book()
+    # From the left hash coming out: runs, 4 of 5. On 2nd & long from the left hash: passes, 4 of 4.
+    log = [snap(_at(1, 10, 75, "L"), "inside-zone", 3) for _ in range(2)] \
+        + [snap(_at(1, 10, 60, "L"), "speed-sweep", 7) for _ in range(2)] \
+        + [snap(_at(2, 8, 70, "L"), "mesh-concept", 0, Outcome.INCOMPLETE),
+           snap(_at(2, 7, 55, "L"), "stick", 9), snap(_at(2, 9, 45, "L"), "y-cross", 4),
+           snap(_at(2, 10, 35, "L"), "four-verticals", 31)] \
+        + [snap(_at(2, 8, 65, "R"), pid, 2) for pid in ("inside-zone", "power-right", "speed-sweep")]
+    got = _reasons(b, _at(2, 8, 70, "L", snap=1), log)
+    for pid, sign in (("mesh-concept", -1), ("y-cross", -1), ("speed-sweep", 2)):
+        tells = [(pts, text) for pts, text in got[pid] if "tendency" in text or "expect" in text]
+        assert len(tells) == 1 and tells[0][0] == sign, (pid, tells)
+        assert "on 2nd & 7+, from the left hash, you have thrown 4 of 4" in tells[0][1]
+
+
+def test_three_calls_are_not_a_tendency_to_break():
+    b = book()
+    log = [snap(_at(), "inside-zone", 3) for _ in range(3)]
+    got = _reasons(b, _at(snap=3), log)
+    assert not any(text.startswith(("Breaks a tendency", "They'll expect it"))
+                   for reasons in got.values() for _, text in reasons)
 
 
 # ── favorites and drive starters ─────────────────────────────────────────────

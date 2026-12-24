@@ -5,8 +5,8 @@ Given a playbook with its game plan, the situation, and the plays already
 called, suggest the next calls in order and say why. The coach decides;
 chalktalk explains. Suggestions come only from the book, follow named rules
 that each add whole points, and are deterministic: the same inputs give the
-same ranking here and in the browser designer, which carries a twin of every
-function in this module (a test holds the two together).
+same ranking, here and in the designer, which asks this module through
+`chalk design`.
 
     from chalktalk.planner import suggest, advance
     from chalktalk.models import DriveState, Outcome, Snap
@@ -24,12 +24,16 @@ The rules, in the order their reasons are listed:
                 situation (3rd down, red zone, two-minute) takes over
     starters    on a drive's first snap, the staff's drive starters come up
     favorites   the coach's go-to calls, wherever they fit
-    the look    with a coverage on the field, the plays written to beat it, and
-                the ones the quarterback has his own order against
+    the look    with a coverage on the field, the plays written to beat it (by
+                their tags or their pass concept), and the ones the
+                quarterback has his own order against
     series      constraints, play-action and shots wait for their base; the
                 play whose tell the defense just showed is lifted
     same look   a pass from a formation the defense has seen run
-    tendency    breaking a formation's all-run or all-pass habit
+    tendency    breaking the strongest tendency the self-scout has found for a
+                look this call is seen from (formation, personnel, down and
+                distance, hash, spot, or two of them); a point off for
+                playing into it
     freshness   the same call twice in a row is marked down; a play that
                 worked earlier is marked up
     yardage     short yardage favours runs, long yardage passes and screens
@@ -44,6 +48,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from .concepts import ANSWER_LOOKS, beater_tags, concept_of, or_list
 from .difficulty import TIER_NAMES, difficulty, over_level
 from .models.gameplan import (DEFAULT_SECTIONS, HELD_ROLES, MODE_LABELS, OPENERS_LABEL,
                               ZONES_WITH_DOWNS, CallMethod, DriveScript, DriveState, GamePlan,
@@ -65,9 +70,11 @@ BEATER_TAGS = {
 
 
 def beats(p: Play, look: Optional[str]) -> bool:
-    """Whether a play is written to beat the coverage on the field."""
+    """Whether a play is written to beat the coverage on the field: by its own
+    tags, or by the pass concept it is (`concepts.concept_of`)."""
     tags = BEATER_TAGS.get((look or "").strip().lower(), [])
-    return any(t in p.tags for t in tags)
+    mine = beater_tags(p)
+    return any(t in mine for t in tags)
 
 
 _ORD = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th"}
@@ -353,6 +360,25 @@ def check(book: Playbook) -> list[str]:
         if section.title == "3rd & 7+" and ids and not any(
                 by_id[i].play_type in (PlayType.PASS, PlayType.SCREEN) for i in ids):
             notes.append("3rd & 7+ has no pass or screen.")
+    # Answers: something written to beat each coverage, in the book and on the
+    # third downs a staff throws on, and something for pressure.
+    if any(p.play_type is PlayType.PASS for p in book.plays):
+        missing = [name for name, look in ANSWER_LOOKS
+                   if not any(beats(p, look) for p in book.plays)]
+        if missing:
+            notes.append(f"Nothing in the book is written to beat {or_list(missing)}.")
+        for section, ids in sections(book):
+            if section.title not in ("3rd & 4-6", "3rd & 7+") or not any(
+                    by_id[i].play_type is PlayType.PASS for i in ids):
+                continue
+            gaps = [name for name, look in ANSWER_LOOKS if name not in missing
+                    and not any(beats(by_id[i], look) for i in ids)]
+            if gaps:
+                notes.append(f"{section.title} has no answer to {or_list(gaps)}.")
+        if not any(p.play_type is PlayType.SCREEN or "quick-game" in p.tags
+                   or (concept_of(p) is not None and concept_of(p).depth == "quick")
+                   for p in book.plays):
+            notes.append("Nothing in the book answers pressure: no quick game and no screen.")
     calls = plan.calls
     if CallMethod.BOARDS in calls.methods:
         from .codes import BOARD_MEMORY, board_units
@@ -368,6 +394,13 @@ def check(book: Playbook) -> list[str]:
 
 # ── the football arithmetic ──────────────────────────────────────────────────
 
+def _line(spot: float) -> int:
+    """The yard line a spot is marked at: the nearest whole one, a half going
+    to the line ahead of the ball, and never a goal line. A gain can be a
+    fraction of a yard; `DriveState.yard_line` is a whole number."""
+    return max(1, min(99, math.ceil(spot - 0.5)))
+
+
 def advance(state: DriveState, outcome: Outcome, gain: float = 0) -> DriveState:
     """The next down, distance and spot. The only place yards are counted."""
     if state.over:
@@ -377,15 +410,15 @@ def advance(state: DriveState, outcome: Outcome, gain: float = 0) -> DriveState:
         return s.model_copy(update={"over": "turnover"})
     if outcome is Outcome.PENALTY_US:
         spot = min(99, state.yard_line + abs(gain))
-        return s.model_copy(update={"yard_line": spot,
+        return s.model_copy(update={"yard_line": _line(spot),
                                     "distance": state.distance + (spot - state.yard_line)})
     if outcome is Outcome.PENALTY_THEM:
         spot = max(1, state.yard_line - abs(gain))
         moved = state.yard_line - spot
         if moved >= state.distance:
-            return s.model_copy(update={"yard_line": spot, "down": 1,
-                                        "distance": min(10, spot)})
-        return s.model_copy(update={"yard_line": spot, "distance": state.distance - moved})
+            return s.model_copy(update={"yard_line": _line(spot), "down": 1,
+                                        "distance": min(10, _line(spot))})
+        return s.model_copy(update={"yard_line": _line(spot), "distance": state.distance - moved})
     g = 0 if outcome is Outcome.INCOMPLETE else (-abs(gain) if outcome is Outcome.SACK else gain)
     spot = state.yard_line - g
     if spot <= 0:
@@ -393,10 +426,11 @@ def advance(state: DriveState, outcome: Outcome, gain: float = 0) -> DriveState:
     if spot >= 100:
         return s.model_copy(update={"yard_line": 99, "over": "safety"})
     if g >= state.distance:
-        return s.model_copy(update={"yard_line": spot, "down": 1, "distance": min(10, spot)})
+        return s.model_copy(update={"yard_line": _line(spot), "down": 1,
+                                    "distance": min(10, _line(spot))})
     if state.down == 4:
-        return s.model_copy(update={"yard_line": spot, "over": "downs"})
-    return s.model_copy(update={"yard_line": spot, "down": state.down + 1,
+        return s.model_copy(update={"yard_line": _line(spot), "over": "downs"})
+    return s.model_copy(update={"yard_line": _line(spot), "down": state.down + 1,
                                 "distance": state.distance - g})
 
 
@@ -473,6 +507,9 @@ def suggest(book: Playbook, state: DriveState, log: Optional[list[Snap]] = None,
     for n, s in enumerate(log, 1):
         for t in s.tells:
             seen_tells.setdefault(t.strip().lower(), n)
+    # What a scout has seen so far; the scout counts with this module's arithmetic.
+    from .scout import against, report
+    leaning = report(book, log).leaning
 
     out: list[Suggestion] = []
     for p in candidates:
@@ -537,11 +574,11 @@ def suggest(book: Playbook, state: DriveState, log: Optional[list[Snap]] = None,
             if runs:
                 n, s = runs[-1]
                 add(2, f"Same look as {s.call} (snap {n})")
-        kinds_here = [_kind(by_id[s.play]) for _, s in from_here]
-        if len(kinds_here) >= 3 and len(set(kinds_here)) == 1 and kinds_here[0] in ("run", "pass") \
-                and kind in ("run", "pass") and kind != kinds_here[0]:
-            add(2, f"Breaks a tendency: {formation} has been a {kinds_here[0]} "
-                   f"{len(kinds_here)} of {len(kinds_here)}")
+        met = against(leaning, plan, state, p)
+        if met and met[0]:
+            add(2, f"Breaks a tendency: {met[1]}")
+        elif met:
+            add(-1, f"They'll expect it: {met[1]}")
 
         # freshness
         mine = [(n, s) for n, s in enumerate(log, 1) if s.play == p.id]

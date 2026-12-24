@@ -88,6 +88,23 @@ def test_scout_says_the_half(saved, capsys):
     assert "nothing logged yet" in empty
 
 
+def test_scout_lists_what_breaks_each_tendency(saved, capsys):
+    book = Playbook(name="Owls", plays=[running.inside_zone(), running.speed_sweep(),
+                                        passing.mesh_concept()]).with_ids()
+    runs = DriveState(hash_mark=S.Hash.RIGHT)
+    throws = DriveState(down=2, distance=8, hash_mark=S.Hash.LEFT)
+    log = [Snap(before=runs, play="inside-zone", call="IZ", gain=3) for _ in range(4)] \
+        + [Snap(before=throws, play="mesh-concept", call="Mesh", gain=9) for _ in range(4)]
+    book = book.model_copy(update={"game_plan": planner.plan_of(book).model_copy(update={"log": log})})
+    out = _run(capsys, "scout", saved(book))
+    assert "\nBreakers\n" in out
+    # Nothing in this book throws from I-Form; the sweep is the run from Trips.
+    assert "  From I-Form Pro Right, you have run 4 of 4\n" \
+           "    Nothing in the book throws from I-Form Pro Right\n" in out
+    assert "  From Shotgun Trips Right, you have thrown 4 of 4\n" \
+           "    Shotgun Trips Right Speed Sweep\n" in out
+
+
 def test_check_says_what_a_coordinator_would(saved, capsys):
     book = _book()
     out = _run(capsys, "check", saved(book))

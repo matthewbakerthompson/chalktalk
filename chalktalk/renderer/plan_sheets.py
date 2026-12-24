@@ -446,7 +446,12 @@ def halftime_html(book: "Playbook", log=None) -> str:
     head = _header(plan_title(plan), ["Halftime: what the log says"],
                    [book.team or "", f"{r.on} of {r.snaps} on schedule",
                     f"{r.thirds.on} of {r.thirds.calls} on third down"])
+    # Each tendency the notes call out, and the calls in the book that break it.
+    breakers = ("<ol>" + "".join(
+        f"<li><span></span><span>{_e(x.tendency)}<div class=\"note\">{_e(x.answer())}</div></span></li>"
+        for x in r.breakers) + "</ol>") if r.breakers else ""
     body = (section("What a scout sees", listed(r.notes))
+            + section("Breakers", breakers)
             + section("By down", split)
             + section("What is working", calls(r.best, True))
             + section("Explosives", calls(r.explosives, False))
