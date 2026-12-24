@@ -463,7 +463,17 @@ result it shows the script's next call, and below it the planner's
 suggestions with the score behind each one (for example "+4 they showed it:
 backside LB flowing hard"). Constraint plays are held until their base play
 has been shown, and trick plays are used once. Entering the defense's coverage
-raises the plays tagged to beat it.
+raises the plays built to beat it, by their tags or their pass concept (see
+Pass concepts, below).
+
+Once the game log shows a tendency (see Halftime report, below), the planner
+scores each call against it. A call is seen from its formation, its personnel,
+the down and distance, the hash, the field position, and any two of those.
+The strongest tendency among those looks is the one that counts: the larger
+share, then the more calls. A call that breaks it gets two points ("Breaks a
+tendency: on 2nd & 7+, from the left hash, you have thrown 4 of 4") and a call
+that plays into it loses one ("They'll expect it: in 21 personnel, you have
+run 7 of 7"). The half as a whole is never the reason.
 
 ```python
 from chalktalk import planner as P
@@ -505,6 +515,46 @@ of difficulty above that. Setting a play's tier by hand overrides the score,
 for plays the team has repped. The weights are a judgment, not a published
 scale.
 
+### Pass concepts
+
+`chalktalk.concepts` classifies each pass by what it attacks:
+
+- **stretch**: `horizontal` (defenders spread side to side: spacing, four
+  verticals), `vertical` (a high-low on one defender: smash on the corner),
+  `triangle` (both at once: stick, snag) or `man` (traffic and leverage: mesh,
+  fades, rubs);
+- **depth**: `quick`, `intermediate` or `deep`;
+- **conflict**: the defender it puts in conflict;
+- **beats**: the coverages it is built to beat, as beater tags. This is the
+  answer coaching references give first, not every coverage the concept can
+  find a hole in.
+
+A play is matched by its tags, so a renamed copy of Smash is still Smash. Only
+a pass is matched: an RPO that carries the `stick` tag is counted as a run.
+
+```python
+from chalktalk import planner as P
+from chalktalk.catalog import passing
+from chalktalk.concepts import concept_of
+
+c = concept_of(passing.smash())
+c.name, c.stretch, c.depth, c.conflict   # ('Smash', 'vertical', 'intermediate', 'the corner')
+c.beats                                  # ['cover-2-beater']
+P.beats(passing.mesh_concept(), "Cover 1")   # True: Mesh is a man beater
+```
+
+In the designer, the play sheet shows the concept under a pass's tags: "Smash ·
+vertical stretch on the corner · intermediate · built for Cover 2".
+
+The plan check (`P.check`, step 7 of **Plan**, `chalk check`) asks a book that
+throws for an answer to Cover 3, Cover 1, Cover 2 and Cover 4, in the whole
+book and in the 3rd & 4-6 and 3rd & 7+ sections, and for a quick-game pass or
+a screen against pressure:
+
+- "Nothing in the book is written to beat Cover 1, Cover 2 or Cover 4."
+- "3rd & 7+ has no answer to Cover 1."
+- "Nothing in the book answers pressure: no quick game and no screen."
+
 ### Halftime report
 
 `scout.report()` summarizes the game log: snaps on schedule by down, third
@@ -516,6 +566,12 @@ would chart them. Four or more calls from one look with at least 80% of one
 kind is a tendency, and a tendency is reported only when no broader look
 already shows it.
 
+Under **Breakers**, the report lists the calls in the book that break each
+reported tendency: plays of the other kind, from the same formation or
+personnel when the tendency names one, placed in a call-sheet section that
+fits where the tendency last showed. When the book has none, it says so:
+"Nothing in the book throws from I-Form Pro Right".
+
 ```python
 from chalktalk.scout import report
 
@@ -523,6 +579,8 @@ r = report(book)            # or report(book, log)
 r.on, r.snaps, r.rate
 r.notes                     # tendencies, in a coordinator's order
 r.tendencies                # every look, by dimension
+r.leaning                   # every look that is a tendency, reported or not
+[(x.tendency, x.answer()) for x in r.breakers]   # each reported tendency and what breaks it
 ```
 
 ### Signaling calls
@@ -687,10 +745,6 @@ designer against the Python geometry.
 
 ## Roadmap
 
-- Tendency breakers: suggest plays that break a tendency the halftime report
-  has found
-- Pass concept taxonomy (horizontal, vertical and three-level stretches,
-  isolation), used by the plan check
 - Pressure checks and hot answers alongside alerts
 - Two-high coverage adjustments to trips and bunch
 - Flag football (5v5, 7v7) fields and formations

@@ -15,8 +15,9 @@ from typing import Optional
 from .. import difficulty as D
 from .. import planner as P
 from .. import scout as SC
+from ..concepts import concept_of
 from ..models import DriveScript, DriveState, Outcome, Playbook
-from ..models.play import Play
+from ..models.play import Play, PlayType
 from ..models.situation import Situation
 from ..renderer.plan_sheets import _path_words as path_words
 
@@ -32,9 +33,22 @@ def _difficulty(play: Play) -> dict:
             "reasons": list(d.reasons)}
 
 
+def _concept(play: Play) -> Optional[str]:
+    """What a pass attacks, as one line under its tags; nothing for a run or a screen."""
+    if play.play_type is not PlayType.PASS:
+        return None
+    concept = concept_of(play)
+    if concept is None:
+        return ("No pass concept in its tags. Tag it with one (smash, stick, mesh, flood, "
+                "dagger...) and the planner knows what it beats.")
+    return " · ".join(concept.parts())
+
+
 def play_view(play: Play) -> dict:
-    """The play sheet: the play's own difficulty, before any tier the coach sets."""
-    return {"auto": _difficulty(play.model_copy(update={"difficulty": None}))}
+    """The play sheet: the play's own difficulty, before any tier the coach
+    sets, and the pass concept its tags name."""
+    return {"auto": _difficulty(play.model_copy(update={"difficulty": None})),
+            "concept": _concept(play)}
 
 
 def script_tree(book: Playbook, script: DriveScript) -> list[dict]:

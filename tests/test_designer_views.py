@@ -182,6 +182,17 @@ def test_the_play_sheet_shows_the_score_before_the_coachs_tier():
     assert (auto["score"], auto["tier"], auto["reasons"]) == (d.score, d.tier, d.reasons)
 
 
+def test_the_play_sheet_says_what_a_pass_attacks():
+    assert views.play_view(passing.smash())["concept"] == \
+        "Smash · vertical stretch on the corner · intermediate · built for Cover 2"
+    # A coach's copy is still the concept its tags say.
+    assert views.play_view(passing.smash().rename("Ohio"))["concept"].startswith("Smash · ")
+    # A pass with no concept in its tags says how to give it one; a run says nothing.
+    untagged = tag(passing.smash(), tags=["pass"])
+    assert views.play_view(untagged)["concept"].startswith("No pass concept in its tags.")
+    assert views.play_view(running.inside_zone())["concept"] is None
+
+
 # ── through the server ────────────────────────────────────────────────────────
 
 def test_the_server_answers_for_each_panel_and_reads_a_book_once(tmp_path):

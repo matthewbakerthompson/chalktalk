@@ -121,6 +121,7 @@ kbd{
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
 .note{color:var(--muted);font-size:12px;line-height:1.45;margin-top:10px}
+.field>.note{margin-top:6px}
 .sep{width:1px;height:20px;background:var(--hair-2);margin:0 4px;flex:none}
 h2{font-size:12px;font-weight:600;color:var(--ink-2);margin:0 0 10px;display:flex;align-items:baseline;gap:6px}
 h2 .sub{font-weight:400;color:var(--muted);font-size:11.5px}
@@ -944,7 +945,8 @@ dialog.plandlg[open]{display:flex;flex-direction:column}
       <div class="field"><label for="alerts">Alerts <span class="sub">one per line</span></label>
         <textarea id="alerts" style="min-height:52px"></textarea></div>
       <div class="field"><label for="tags">Tags <span class="sub">comma separated</span></label>
-        <input id="tags" autocomplete="off"></div>
+        <input id="tags" autocomplete="off">
+        <p class="note" id="pConcept" hidden></p></div>
       <div class="grid2">
         <div><label for="installDay">Install day</label><input id="installDay" type="number" min="1" max="30"
           placeholder="1"></div>
@@ -3002,11 +3004,14 @@ function renderTitle(){
   document.title = (play.name ? play.name + " · " : "") + "Chalktalk";
 }
 
-// What the play asks of the players, scored by chalktalk.difficulty; redrawn on
-// its own when the answer lands, so nothing else in the sheet is touched.
-function renderDifficulty(){
-  const pv = ask("play_view", {play: exportPlay()}, renderDifficulty);
+// What Python says about the play: what it asks of the players, scored by
+// chalktalk.difficulty, and the pass concept its tags name (chalktalk.concepts).
+// Redrawn on its own when the answer lands, so nothing else in the sheet is touched.
+function renderPlayView(){
+  const pv = ask("play_view", {play: exportPlay()}, renderPlayView);
   if (!pv) return;
+  $("pConcept").hidden = !pv.concept;
+  $("pConcept").textContent = pv.concept || "";
   const auto = pv.auto;
   fillSelect($("pDiff"), [["1","Basic"],["2","Standard"],["3","Advanced"]],
     play.difficulty ? String(play.difficulty) : null, `Auto: ${auto.tier_name}`);
@@ -3033,7 +3038,7 @@ function renderMeta(){
   $("pRole").value = play.role || "";
   $("pTell").value = play.tell || "";
   $("pWord").value = play.word || "";
-  renderDifficulty();
+  renderPlayView();
   $("callNumber").value = play.call_number ?? "";
   $("sitOut").textContent = describeSituation(play.situation);
   const plan = (qbAssignment() || {}).qb;
@@ -5029,7 +5034,7 @@ function boot(){
     play.alerts = e.target.value.split("\n").map(s=>s.trim()).filter(Boolean); save();
   };
   $("tags").oninput = e => {
-    play.tags = e.target.value.split(",").map(s=>s.trim()).filter(Boolean); save();
+    play.tags = e.target.value.split(",").map(s=>s.trim()).filter(Boolean); save(); renderPlayView();
   };
   $("description").oninput = e => { play.description = e.target.value || null; save(); };
   $("installDay").onchange = e => { const v = parseInt(e.target.value, 10);

@@ -2,6 +2,88 @@
 
 ## Unreleased
 
+**The planner plays against your own tendencies, and knows what each pass is
+built to beat.** In the Game panel, a call that breaks a tendency the
+self-scout has found comes up and a call the defense would expect goes down.
+The halftime sheet lists what in the book breaks each tendency. Every pass in
+the catalog is classified by the stretch it makes, the defender it puts in
+conflict and the coverage it is built to beat, and the plan check uses that
+to say which answers a book is missing.
+
+### Tendency breakers
+- The planner scores each call against the game log. A call is seen from its
+  formation, its personnel, the down and distance, the hash, the field
+  position, and any two of those, the way the self-scout counts the half.
+- Among those looks, the strongest tendency is the one that counts: the
+  larger share, then the more calls.
+  - A call that breaks it gets **+2**: "Breaks a tendency: on 2nd & 7+, from
+    the left hash, you have thrown 4 of 4".
+  - A call that plays into it gets **-1**: "They'll expect it: in 21
+    personnel, you have run 7 of 7".
+- A play gets one such reason, from the strongest look, not two that cancel.
+- Every look that leans counts, whether the halftime notes report it or not.
+  After four runs from I-Form on 1st & 10 the notes say only "Overall", and a
+  pass from Trips on 1st & 10 still breaks what the defense has seen on
+  1st & 10.
+- The half as a whole is never the reason. The reason names a look a defense
+  can key on.
+- The halftime sheet and `chalk scout` have a **Breakers** section. Under
+  each tendency the notes report, it lists the calls in the book that break
+  it: plays of the other kind, from the same formation or personnel when the
+  tendency names one, placed in a call-sheet section that fits where the
+  tendency last showed. When the book has none it says so: "Nothing in the
+  book throws from I-Form Pro Right".
+- In Python: `Report.leaning` holds every look that is a tendency,
+  `Report.breakers` holds one `Breaker` per reported tendency (`plays`,
+  `calls`, `missing`, and `answer()` for the line a sheet prints), and
+  `scout.against(leaning, plan, state, play)` says which tendency a call
+  meets and whether it breaks it.
+
+### Pass concepts
+- `chalktalk.concepts` classifies 30 concepts, covering every pass in the
+  catalog, by:
+  - **stretch**: horizontal, vertical (a high-low on one defender), triangle,
+    or man (traffic and leverage);
+  - **depth**: quick, intermediate or deep;
+  - the **defender** in conflict;
+  - the **coverage** it is built to beat: the answer coaching references give
+    first, not every coverage it can find a hole in.
+- `concept_of(play)` matches a play by its tags, so a renamed copy is still
+  its concept. Only a pass is matched: RPO Stick is counted as a run.
+- In the designer, the play sheet shows the concept under a pass's tags:
+  "Smash · vertical stretch on the corner · intermediate · built for Cover
+  2". A pass with no concept tag says how to give it one. Python works the
+  line out (`views.play_view`); the page has no concept table of its own.
+- A test fails when a pass is added to the catalog without a concept.
+
+### The plan check
+- `planner.check`, the Check step of **Plan** and `chalk check` ask a book
+  that throws for an answer to Cover 3, Cover 1, Cover 2 and Cover 4:
+  - in the whole book: "Nothing in the book is written to beat Cover 1,
+    Cover 2 or Cover 4.";
+  - in the 3rd & 4-6 and 3rd & 7+ sections, when they hold a pass: "3rd & 7+
+    has no answer to Cover 1.";
+  - and for pressure: "Nothing in the book answers pressure: no quick game
+    and no screen."
+
+### Changed
+- One definition of a tendency: four calls from a look with eight in ten the
+  same kind, the self-scout's. The planner's old rule, which lifted a play
+  after three calls of one kind from one formation, is removed.
+
+### Fixed
+- **The coverage picker never lifted a play against Cover 1.** No stock play
+  carried the `man-beater` tag, and Mesh, Four Verticals and Flood carried no
+  coverage tag. `planner.beats` now reads a play's own tags and its
+  concept's, so Mesh comes up against Cover 1 and Four Verticals against
+  Cover 3.
+- **A gain of part of a yard left a yard line that could not be saved.**
+  `planner.advance(state, Outcome.GAIN, 3.5)` returned `yard_line=71.5` in a
+  whole-number field, and a game log holding that state failed to load. The
+  spot is now marked at the nearest whole yard line, a half going to the line
+  ahead of the ball, and never on a goal line. First and goal is counted from
+  the marked line.
+
 ### Documentation
 - The README opens with a screenshot of the designer and three diagrams the
   library draws. `python examples/readme_images.py` redraws the diagrams into

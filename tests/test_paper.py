@@ -121,6 +121,36 @@ def test_the_hints_point_at_what_to_set():
     assert paper.info("scout", _book())[0] == "3 of 4 snaps on schedule"
 
 
+def _half_with_tendencies() -> Playbook:
+    """A half that throws on 2nd & long from the left hash, and runs from I-Form everywhere."""
+    book = Playbook(name="Owls", plays=[
+        running.inside_zone(), running.speed_sweep(), passing.mesh_concept(), passing.y_cross(),
+        passing.four_verticals(), running.power_right()]).with_ids()
+
+    def snaps(down, distance, hash_mark, ids, gain):
+        state = DriveState(down=down, distance=distance, yard_line=70, hash_mark=S.Hash(hash_mark))
+        return [Snap(before=state, play=i, call=i, gain=gain) for i in ids]
+
+    log = (snaps(2, 8, "L", ["mesh-concept", "y-cross", "four-verticals", "y-cross"], 9)
+           + snaps(2, 8, "R", ["inside-zone"] * 4, 3) + snaps(1, 10, "L", ["inside-zone"] * 4, 3))
+    return book.model_copy(update={"game_plan": planner.plan_of(book).model_copy(update={"log": log})})
+
+
+def test_the_halftime_sheet_lists_what_breaks_each_tendency():
+    from html import escape
+    from chalktalk.scout import report
+    book = _half_with_tendencies()
+    breakers = report(book).breakers
+    # One tendency the book can break and one it can't, or the test says little.
+    assert any(x.calls for x in breakers) and any(x.missing for x in breakers)
+    html = paper.render("scout", book)
+    assert "<h2>Breakers</h2>" in html
+    for x in breakers:
+        assert f"{escape(x.tendency)}<div class=\"note\">{escape(x.answer())}</div>" in html
+    # A half with no tendency to break has no section.
+    assert "Breakers" not in paper.render("scout", _book())
+
+
 def test_an_unknown_sheet_is_refused():
     with pytest.raises(ValueError, match="Nothing called"):
         paper.render("menu", _book())
