@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 **The planner plays against your own tendencies, and knows what each pass is
 built to beat.** In the Game panel, a call that breaks a tendency the
@@ -84,10 +84,13 @@ to say which answers a book is missing.
   ahead of the ball, and never on a goal line. First and goal is counted from
   the marked line.
 
+### Installing
+- CI tests Python 3.14 and 3.15 as well as 3.10 to 3.13.
+
 ### Documentation
 - The README opens with a screenshot of the designer and three diagrams the
   library draws. `python examples/readme_images.py` redraws the diagrams into
-  `docs/images/`.
+  `docs/images/`. The images load on the PyPI page as well as on GitHub.
 
 ## 0.13.0
 

@@ -100,6 +100,18 @@ def test_the_version_lives_in_one_place_and_the_changelog_has_it():
         f"CHANGELOG.md needs a '## {__version__}' section before a release"
 
 
+def test_the_readme_works_as_the_pypi_page():
+    """PyPI shows the README away from the repository, where a relative image or link goes nowhere."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    prose = re.sub(r"^```.*?^```", "", readme, flags=re.M | re.S)
+    targets = re.findall(r"\]\(([^)\s]+)", prose) + re.findall(r"(?:src|href)=\"([^\"]+)", prose)
+    assert any("docs/images/" in t for t in targets)
+    assert [t for t in targets if not t.startswith(("https://", "#"))] == []
+    # An image is served from the repository, so it has to be in it.
+    at = "https://raw.githubusercontent.com/matthewbakerthompson/chalktalk/main/"
+    assert [t for t in targets if t.startswith(at) and not (ROOT / t.removeprefix(at)).is_file()] == []
+
+
 def test_the_designer_page_ships_inside_the_package():
     assert files("chalktalk").joinpath("designer", "app.html").is_file()
     assert 'chalktalk = ["designer/*.html"]' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
