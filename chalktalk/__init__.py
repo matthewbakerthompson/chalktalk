@@ -56,5 +56,5 @@ __all__ = [
     "templates", "catalog",
 ]
 
-__version__ = "0.13.0"
+__version__ = "0.14.0"
 DOCS_URL = "https://github.com/matthewbakerthompson/chalktalk#readme"

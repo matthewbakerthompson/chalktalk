@@ -8,7 +8,7 @@
 Football plays and playbooks in Python, with a designer that runs in your
 browser.
 
-![The designer: Mesh Concept against a Nickel 4-2-5 playing Cover 3, with the H receiver selected](docs/images/designer.png)
+![The designer: Mesh Concept against a Nickel 4-2-5 playing Cover 3, with the H receiver selected](https://raw.githubusercontent.com/matthewbakerthompson/chalktalk/main/docs/images/designer.png)
 
 Plays are Pydantic models stored as JSON. The library builds plays from
 formations, routes, blocking schemes and quarterback actions, draws them as
@@ -18,9 +18,9 @@ designer on your own computer and saves the same JSON files the library
 reads.
 
 <p>
-  <img src="docs/images/flood-vs-cover-3.svg" width="32%" alt="Flood against a Nickel 4-2-5 playing Cover 3">
-  <img src="docs/images/inside-zone.svg" width="32%" alt="Inside Zone against a 4-3 Over front">
-  <img src="docs/images/counter-trey.svg" width="32%" alt="Counter Trey against a 4-3 Under front, in the print theme">
+  <img src="https://raw.githubusercontent.com/matthewbakerthompson/chalktalk/main/docs/images/flood-vs-cover-3.svg" width="32%" alt="Flood against a Nickel 4-2-5 playing Cover 3">
+  <img src="https://raw.githubusercontent.com/matthewbakerthompson/chalktalk/main/docs/images/inside-zone.svg" width="32%" alt="Inside Zone against a 4-3 Over front">
+  <img src="https://raw.githubusercontent.com/matthewbakerthompson/chalktalk/main/docs/images/counter-trey.svg" width="32%" alt="Counter Trey against a 4-3 Under front, in the print theme">
 </p>
 
 Flood against Cover 3, Inside Zone against a 4-3 Over, and Counter Trey in
