@@ -82,7 +82,12 @@ def test_max_protect_puts_the_back_in_to_block():
     assert rb.is_blocking
     assert rb.block.kind.value == "pass_set"
     assert rb.route is None
-    assert "Max" in (play.protection or "")
+    assert play.protection == "Max - 6 Man"          # five linemen and the back
+    both = running.power_right().model_copy(update={"play_type": PlayType.PASS})
+    for label in ("RB", "FB"):
+        both = both.adjust(A.MAX_PROTECT(label))
+    assert both.protection == f"Max - {sum(a.player.is_ol or a.is_blocking for a in both.assignments)} Man"
+    assert passing.mesh_concept().adjust(A.MAX_PROTECT("RB", "Solid")).protection == "Solid"
 
 
 def test_release_sends_the_back_out():
@@ -150,3 +155,8 @@ def test_adjustments_do_not_mutate_the_base():
     before = base.model_dump()
     base.adjust(A.MOTION("Z", "jet"), A.TAG("Y", R.CORNER()), A.FLIP())
     assert base.model_dump() == before
+
+
+def test_max_protect_takes_the_back_out_of_the_reads():
+    play = passing.four_verticals()
+    assert "RB" in play.qb.reads and "RB" not in play.adjust(A.MAX_PROTECT("RB")).qb.reads

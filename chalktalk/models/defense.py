@@ -335,7 +335,11 @@ class DefensiveFormation(BaseModel):
     def with_assignments(self, assignments: dict[str, DefensiveAssignment],
                          coverage: Optional[str] = None,
                          pressure: Optional[str] = None) -> "DefensiveFormation":
-        """Apply a whole call at once; labels not on the field are ignored."""
+        """
+        Apply a whole call at once; labels not on the field are ignored. A
+        coverage replaces the last call's coverage and pressure; a pressure on
+        its own (a line game) goes on top of the coverage that is there.
+        """
         players = [
             p.model_copy(update={"assignment": assignments[p.label]})
             if p.label in assignments else p
@@ -344,14 +348,15 @@ class DefensiveFormation(BaseModel):
         updates: dict = {"players": players}
         if coverage:
             updates["coverage"] = coverage
-        if pressure:
+        if coverage or pressure:
             updates["pressure"] = pressure
         return self.model_copy(update=updates)
 
     def clear_assignments(self) -> "DefensiveFormation":
         return self.model_copy(update={
             "players": [p.model_copy(update={"assignment": None})
-                        for p in self.players]
+                        for p in self.players],
+            "pressure": None,
         })
 
     def describe(self) -> str:

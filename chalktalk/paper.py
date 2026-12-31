@@ -35,6 +35,7 @@ KINDS: dict[str, tuple[str, str]] = {
     "qbcard": ("QB card", "Coded wristband and line calls"),
     "boards": ("Sign boards", "The rack, the players' key, the signaler's sheet"),
     "scout": ("Halftime sheet", "What the log says: the numbers, the tendencies, what is left"),
+    "opponent": ("Opponent sheet", "What their defense does by situation, counted from film"),
 }
 
 _KEYED = {"gameplan", "qbcard", "boards"}
@@ -105,6 +106,8 @@ def render(kind: str, book: Playbook, *, key: Optional[str] = None,
         return PS.drive_cards_html(book)
     if kind == "scout":
         return PS.halftime_html(book)
+    if kind == "opponent":
+        return PS.opponent_html(book)
     if kind not in KINDS:
         raise ValueError(f"Nothing called {kind!r} to print; there is {', '.join(KINDS)}")
     from .planner import plan_of
@@ -158,6 +161,13 @@ def info(kind: str, book: Playbook, *, key: Optional[str] = None,
         summary = f"{r.on} of {r.snaps} snaps on schedule" if r.snaps else "nothing logged yet"
         if not r.snaps:
             hint = "Log a drive in the Game panel and the halftime sheet fills itself."
+    elif kind == "opponent":
+        from . import film
+        games = film.games(book)
+        summary = (f"{_plural(sum(n for _, n in games), 'snap')} from {_plural(len(games), 'game')}"
+                   if games else "no film yet")
+        if not games:
+            hint = "Add a chart of their defense in the drive planner, under Game."
     elif kind == "drivecards":
         summary = f"{len(planner.DRIVE_CARD_STARTS)} starts, three calls each"
         if not planner.openers(book):

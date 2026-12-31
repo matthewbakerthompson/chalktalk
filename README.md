@@ -223,6 +223,48 @@ inside; a spare defender becomes a rat or, in a pressure call, a rusher.
 Repeated positions get an alignment prefix so every defender has a unique
 label (`LDE`, `RDE`, `LCB`, `RCB`).
 
+### Pressure
+
+`chalktalk.pressure` counts a pass's blockers against the rushers, finds who
+comes free, and finds the throw that beats him.
+
+```python
+from chalktalk import pressure
+from chalktalk.catalog import passing, playaction
+from chalktalk.templates import coverages as C, defense as D
+
+c = pressure.check(passing.smash().vs(D.NICKEL_425(), C.zero_blitz))
+c.free, c.verdict            # (['N'], 'hot')
+c.text()                     # '5 to block, 6 coming: N is free. Hot: X on the hitch.'
+
+shot = playaction.pa_shot()
+for name, found in pressure.against(shot):     # Fire Zone Rt, Fire Zone Lt, Zero
+    print(name, found.verdict)
+fix = pressure.against(shot)[-1][1].fixes[0]
+fix.text                     # 'A slant by Y gets the ball out in time.'
+shot = pressure.apply(shot, fix)               # a new play with the change made
+```
+
+| Verdict | Meaning |
+|---|---|
+| `picked_up` | Every rusher has a blocker |
+| `exchange` | A lineman drops out of the rush, and the line has to pass him off for the man replacing him |
+| `hot` | Someone is free, and a route breaks within 6 yards to beat him |
+| `boot` | The quarterback leaves the pocket; at most one man is left on that edge |
+| `screen` | The rush is let through on purpose |
+| `trouble` | Someone is free and nothing breaks quickly enough |
+
+Linemen take men on or outside them, and up to 5 yards back across. A
+lineman who slides or fans takes only that side. A back takes anyone. In man
+coverage, a defender whose man stays in to block can rush as well, so keeping a
+back in does not always help. A down lineman with no assignment, or with two
+gaps, counts as a rusher. `check()` returns None for a run, an RPO, or a
+play with no defense. A fix is offered only for a play in trouble.
+
+In the designer, a pass's play sheet has **Against pressure**: the defense on
+the field, the three stock pressures, and a button for each change offered. The
+free man is circled on the field. The circle is not printed or exported.
+
 ## Series, scripts and call sheets
 
 ### Series
@@ -354,7 +396,8 @@ addressed to any other host name.
   then asks where to write it.
 - **Save** checks that the file loads as a `Play` or `Playbook` before writing
   it, and writes it in one step. It writes a playbook when the book has more
-  than one play, otherwise a single play. With no file open, it asks for a
+  than one play or its game plan has anything in it, otherwise a single play.
+  With no file open, it asks for a
   name relative to the playbook folder and asks before replacing a file.
 - **Show in folder** opens the file manager at the file.
 - The browser keeps a working copy of unsaved changes. If the file has changed
@@ -392,7 +435,7 @@ JSON.
 
 **Print** renders any sheet in `chalktalk.paper` through Python: the playbook,
 call sheet, wristband, practice script, install book, drive cards, game plan,
-quarterback card, sign boards and halftime sheet. Use the browser's Save as PDF
+quarterback card, sign boards, halftime sheet and opponent sheet. Use the browser's Save as PDF
 to keep a file.
 
 The designer's files load directly in Python:
@@ -440,13 +483,14 @@ For anything else, [open an issue](https://github.com/matthewbakerthompson/chalk
 
 `Playbook.game_plan` holds the plan for one game: level, what the team can
 execute, call-sheet sections, the opening script, drive scripts, how calls are
-signaled, and the game log.
+signaled, the game log, and the opponent's defense charted from film.
 
 In the designer, **Plan** builds it in seven steps:
 
 1. **Game**: name, opponent, level and execution tier. **Draft the plan from
    this book** fills empty fields from the plays and lists each decision. It
-   doesn't overwrite anything already set.
+   doesn't overwrite anything already set. **Add a chart** reads the
+   opponent's defense from film (see Opponent film, below).
 2. **Series**: each play's series, its role in it (base, complement,
    constraint, play-action, shot, trick, answer), its tell and its difficulty.
 3. **Situations**: which call-sheet sections each play belongs to.
@@ -464,7 +508,10 @@ suggestions with the score behind each one (for example "+4 they showed it:
 backside LB flowing hard"). Constraint plays are held until their base play
 has been shown, and trick plays are used once. Entering the defense's coverage
 raises the plays built to beat it, by their tags or their pass concept (see
-Pass concepts, below).
+Pass concepts, below). When that coverage is a pressure (Cover 0 or 3 Under 3
+Deep), quick game and screens go up three points, a pass that is blocked up or
+has a hot throw goes up one, and a pass that leaves a man free with nothing
+quick loses three.
 
 Once the game log shows a tendency (see Halftime report, below), the planner
 scores each call against it. A call is seen from its formation, its personnel,
@@ -554,6 +601,93 @@ a screen against pressure:
 - "Nothing in the book is written to beat Cover 1, Cover 2 or Cover 4."
 - "3rd & 7+ has no answer to Cover 1."
 - "Nothing in the book answers pressure: no quick game and no screen."
+
+It also names the passes with no answer to a stock pressure (see Pressure,
+above): "Nothing quick to throw when an all-out blitz leaves a man free: PA
+Shot and PA Post Wheel."
+
+### Opponent film
+
+`chalktalk.film` reads a chart of the opponent's defense and counts what they
+do in each part of the call sheet. A chart is a `.csv` or `.xlsx` file with one
+row per snap and a first row that names the columns.
+
+```bash
+chalk film central.csv                                   # the report, without a playbook
+chalk film week3.json central.csv east.xlsx -o week3.json   # add charts to a game plan
+chalk film week3.json                                    # what is in the plan
+chalk film week3.json --word "Bronco=Cover 4" -o week3.json
+chalk film week3.json --remove central -o week3.json
+```
+
+| Column | Headings it reads |
+|---|---|
+| Down and distance | `DN`, `Down`; `DIST`, `To Go`; or both in one, `D&D` |
+| Coverage | `COVERAGE`, `COV`, `CVG`, `Def Coverage` |
+| Pressure | `BLITZ`, `Pressure`; or `Rushers`, a count (5 or more is a pressure) |
+| Front | `DEF FRONT`, `Front` |
+| Spot | `YARD LN`, `Yard Line`, `HASH` |
+| Offense | `OFF FORM`, `Formation`; `PERSONNEL` |
+| Whose snap | `ODK` |
+
+The down is required, and at least one of coverage, front and pressure. Other
+columns are ignored, and the result lists them. `YDS` is one of those: it is
+usually the yards gained, not the yards to go. With `ODK`, kicks are skipped,
+and only `D` rows are read when both `D` and `O` rows are charted (`--odk O`
+reads the others).
+
+A blitz column can hold a name ("Sam Fire"), a yes or no, or a number. A blank,
+"No Pressure" and "4 man rush" are not pressures, and "5 man" is. When the
+numbers are more than 0 and 1, the column as a whole decides what they count:
+mostly 1s and 2s is how many blitzed, so 1 or more is a pressure, and mostly 3s
+or higher is how many rushed, so 5 or more is. The result says which was used.
+
+Every tab of a workbook with a chart on it is read. When there is more than one,
+each is its own game, named for the file and the tab ("central - North"). A tab
+whose rows are all on another tab, such as a copy filtered to 3rd downs, is left
+out, and the result names it and any tab with no chart.
+
+"3", "C3", "3 Sky", "Cov. 3" and "4 under 3 deep" all read as Cover 3. A name
+chalktalk doesn't know, or a shell such as "1 High", is counted under that name;
+`--word`, or the list under the chart in the designer, says what it means. Yard lines are read as negative
+on the offense's own side of the field, as "own 25", or as yards to the goal. A
+plain 25 could be on either side, so the spot is then left out.
+
+```python
+from chalktalk import film
+from chalktalk.models import DriveState
+
+got = film.load("central.csv")
+got.text(), got.ignored, got.unknown     # what was read, and what wasn't
+film.replaces(book, got)                 # says if a different chart has the same name
+book, count = film.add(book, got)        # a game read again replaces itself
+
+r = film.report(book)
+r.notes                                  # what stands out
+r.rows                                   # one per situation: coverages, fronts, pressure, answers
+film.expect(book, DriveState(down=3, distance=8))    # what to expect here
+```
+
+A situation needs 4 snaps before anything is said about it. A coverage is
+reported when they play it there on 60% of the snaps or more, and pressure when
+they bring it on 40% or more. Either also has to be at least 20 points over its
+share of the whole chart, and at least two snaps more than that share would
+give:
+
+- "On 3rd & 7+ they have played Cover 1 on 8 of 10."
+- "They bring pressure on 3rd & 7+: 6 of 10, against 8 of 30 overall."
+
+When no coverage is entered for the snap, the planner uses the film for that
+part of the field or that down and distance. A play built to beat a coverage
+they have played on half the snaps or more gets two points, or one from 30%.
+Where they bring pressure on 40% or more, quick game and screens get two points
+and a pass with no answer to pressure loses two. Cover 0 and 3 Under 3 Deep (a
+fire zone) count as pressure here even when the chart has no blitz column, and
+the calls that beat them are quick game and screens. The plan check lists the
+sections whose calls don't beat what the opponent plays there. The opponent
+sheet (`chalk book week3.json --sheet opponent`) prints the report. Where they
+play one coverage on half the snaps or more, it lists your calls for that
+situation that beat it.
 
 ### Halftime report
 
@@ -684,11 +818,13 @@ chalk shortcut                       # desktop and Start menu shortcut (--remove
 chalk book week3.json                # playbook to PDF (-o week3.html for HTML)
 chalk book week3.json --sheet wristband --size teen --copies 2
                                      # also callsheet, script, install, drivecards,
-                                     #   gameplan, qbcard, boards, scout
+                                     #   gameplan, qbcard, boards, scout, opponent
 chalk next week3.json --down 3 --distance 8 --at "opp 40" --look "Cover 3"
                                      # the planner's suggestions and reasons
 chalk scout week3.json               # halftime report from the game log
 chalk check week3.json               # plan check
+chalk film week3.json central.csv    # the opponent's defense, from a charted game (-o to save)
+chalk pressure week3.json            # each pass against a blitz (or a stock play: chalk pressure stick)
 chalk draft week3.json -o week3.json # fill empty plan fields (prints only, without -o)
 chalk list plays                     # or formations, defenses, routes, series, systems,
                                      #   schemes, blocks, coverages, qb
@@ -714,7 +850,7 @@ environment variable, and prompts for it at a terminal.
 | HTML playbook | `book.save_html("book.html")` |
 | Call sheet, wristband | `sheet.save_html(...)`, `band.save_html(...)` |
 | Practice script | `practice.to_html()`, `practice.save_csv(...)` |
-| Any sheet from a playbook | `paper.render(kind, book, ...)` with `playbook`, `callsheet`, `wristband`, `script`, `install`, `drivecards`, `gameplan`, `qbcard`, `boards` or `scout` |
+| Any sheet from a playbook | `paper.render(kind, book, ...)` with `playbook`, `callsheet`, `wristband`, `script`, `install`, `drivecards`, `gameplan`, `qbcard`, `boards`, `scout` or `opponent` |
 | JSON | `play.to_json()`, `Playbook.load(path)` |
 
 HTML output is a single file with no external assets or JavaScript.
@@ -745,11 +881,10 @@ designer against the Python geometry.
 
 ## Roadmap
 
-- Pressure checks and hot answers alongside alerts
 - Two-high coverage adjustments to trips and bunch
 - Flag football (5v5, 7v7) fields and formations
 - Special teams units
-- Import from Hudl and Pro Quick Draw exports
+- Import plays from Hudl and Pro Quick Draw exports
 
 ## Contributing
 

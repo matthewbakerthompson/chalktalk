@@ -1,5 +1,70 @@
 # Changelog
 
+## Unreleased
+
+**What will they bring, and what do we do about it?** A pass can be checked
+against pressure: who comes free, and what beats him. A charted game of the
+opponent's defense can be read into the game plan, and the planner, the plan
+check and a new sheet use it. Coverages picked in the designer are now called
+in Python against the play on the field, which fixes the all-out blitz.
+
+### Pressure
+- `chalktalk.pressure` counts blockers against rushers, names the free man,
+  finds the quick throw and offers a change to a play with no answer: a back or
+  tight end kept in, or a slant.
+- It checks the defense on the field, or three stock pressures from a nickel
+  front: a five-man fire zone from each side, and an all-out blitz.
+- `chalk pressure` prints it for a playbook or a stock play. `chalk show`
+  adds a **Rush** line when the play has a defense.
+- In the designer, the play sheet has **Against pressure**, with a button for
+  each change, and the free man is circled on the field.
+- The planner scores it when Cover 0 or 3 Under 3 Deep is on the field, and
+  the plan check names the passes with nothing quick to throw.
+
+### Opponent film
+- `chalktalk.film` reads a chart of the opponent's defense from `.csv` or
+  `.xlsx`. It knows the usual column headings, and says which columns it
+  ignored and which coverages it didn't know.
+- A workbook with a tab per game is read as one game per tab. A tab that only
+  repeats rows from another is left out.
+- A blitz column can hold names, yes or no, how many blitzed or how many
+  rushed.
+- `chalk film` prints what they do by situation and adds charts to a playbook.
+  In the designer, **Add a chart** is in step 1 of **Plan**; a chart can also
+  be dropped on the page.
+- When no coverage is entered, the planner plays to the film. The Game panel
+  and `chalk next` show what to expect for the down and distance. Charted Cover
+  0 and fire zones count as pressure, with or without a blitz column.
+- The plan check lists the sections whose calls don't beat what the opponent
+  plays there.
+- New sheet: the opponent sheet (`--sheet opponent`), with your calls that beat
+  what they play most in each situation.
+- `GamePlan.film` holds the snaps (`FilmSnap`). Playbooks saved by earlier
+  versions load unchanged. An earlier version opens a playbook that has film,
+  but drops the film when it saves.
+
+### Fixed
+- In the designer, **Cover 0** and **Zero Blitz** sent every defender,
+  corners included. They leave a man on each receiver, as in Python.
+- A coverage picked in the designer is the same call Python makes for that
+  play. The page had its own copy of the man match-ups.
+- Calling a coverage over a pressure clears the pressure's name. Cover 1 after
+  Cover 0 read "Cover 1 (All-out)".
+- A book of one play with a game plan is saved as a playbook. It was saved as a
+  single play, which dropped the plan and the game log.
+- The Game panel's coverage list no longer offers front descriptions such as
+  "Man / Cover 0" and "Cover 2 / Cover 3".
+- PA Cross and PA Shot named their protection for one more blocker than they
+  have. They are now "Max - 6 Man" and "Max - 7 Man", so their calls change.
+  A copy already in a playbook keeps the name it was saved with.
+- `A.MAX_PROTECT` names the protection for the number of blockers it makes.
+  It always said "Max - 7 Man".
+- `A.MAX_PROTECT` takes the back out of the quarterback's reads. In Python,
+  `play.keep_in(label, block)` does the same for any receiver.
+- `-d nickel_425` matches `NICKEL_425` instead of asking which defense was
+  meant.
+- `chalk show` prints ASCII, like the other commands.
+
 ## 0.14.0
 
 **The planner plays against your own tendencies, and knows what each pass is

@@ -57,7 +57,8 @@ def _js(book, body: str):
                "globalThis.localStorage = {getItem: () => null, setItem() {}, removeItem() {}};\n")
     data = book if isinstance(book, dict) else book.model_dump(mode="json")
     tail = (f"\n;const __book = ensureIds(normalizeBook({json.dumps(data)}));\n"
-            f"process.stdout.write(JSON.stringify((function () {{ {body} }})()));\n")
+            f"Promise.resolve((function () {{ {body} }})())"
+            ".then(got => process.stdout.write(JSON.stringify(got)));\n")
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "designer.js")
         with open(path, "w", encoding="utf-8") as fh:
@@ -105,7 +106,8 @@ def test_the_play_sheet_shows_the_concept_python_names():
     sent = [views.play_view(passing.smash()), views.play_view(running.inside_zone())]
     body = ("const els = {};"
             " document.getElementById = id => els[id]"
-            " || (els[id] = {appendChild() {}, hidden: false, textContent: ''});"
+            " || (els[id] = {appendChild() {}, querySelector: () => null, hidden: false, textContent: ''});"
+            " document.createElement = () => ({appendChild() {}});"
             " play = __book.plays[0];"
             f" const sent = {json.dumps(sent)}; const out = [];"
             " for (const view of sent){"
@@ -118,3 +120,133 @@ def test_the_play_sheet_shows_the_concept_python_names():
     with open(designer._TEMPLATE, encoding="utf-8") as fh:
         assert "conceptOf" not in fh.read()
 
+
+def test_the_play_sheet_draws_the_pressure_check_python_sends():
+    """Who is free, each stock pressure, and a button for each change offered."""
+    from chalktalk.catalog import playaction
+    from chalktalk.designer import views
+    from chalktalk.templates import coverages as CV, defense as DF
+    shot = playaction.pa_shot().vs(DF.NICKEL_425(), CV.zero_blitz)
+    odd = passing.smash().vs(DF.NICKEL_425(), CV.zero_blitz)
+    odd = odd.model_copy(update={"defense": odd.defense.model_copy(update={"players": [
+        d.model_copy(update={"label": "<i>N"}) if d.label == "N" else d for d in odd.defense.players]})})
+    sent = [views.play_view(p) for p in (shot, odd, running.inside_zone())]
+    body = ("const made = [], els = {};"
+            " const node = () => ({kids: [], appendChild(k) { this.kids.push(k); }, querySelector: () => null});"
+            " document.getElementById = id => els[id] || (els[id] = node());"
+            " document.createElement = () => { const n = node(); made.push(n); return n; };"
+            " play = __book.plays[0];"
+            f" const sent = {json.dumps(sent)}; const out = [];"
+            " for (const view of sent){"
+            "   made.length = 0; ask = () => view; renderPlayView();"
+            "   out.push({hidden: els.pRush.hidden, html: els.pRush.innerHTML || '', free: freeMen,"
+            "             fixes: made.filter(n => n.onclick).map(n => n.innerHTML)}); }"
+            " return out;")
+    stuck, hot, run = _js(_book(), body)
+    assert not stuck["hidden"] and "M is free" in stuck["html"] and 'class="note bad"' in stuck["html"]
+    assert stuck["free"] == ["M"] and stuck["fixes"] == ["A slant by Y gets the ball out in time."]
+    assert "Has an answer to every stock pressure." in hot["html"] and hot["fixes"] == []
+    assert "&lt;i&gt;N is free" in hot["html"] and "<i>N" not in hot["html"]
+    assert run["hidden"] and run["free"] == []
+
+
+def _saved(game_plan, link=None):
+    """What Save writes for a book of one play, and whether the page calls it unsaved."""
+    one = Playbook(name="Wk 3", plays=[passing.smash()]).with_ids().model_dump(mode="json")
+    one["game_plan"] = game_plan
+    if link == "blank":
+        one["plays"] = []
+    return _js(one, "book = __book; bookIndex = 0; play = book.plays[0];"
+                    f" fileLink = {json.dumps(link if isinstance(link, dict) else None)};"
+                    " if (fileLink) fileSaved = playJson();"
+                    " return [fileContent(), fileUnsaved()];")
+
+
+FILM = [{"down": 3, "distance": 8, "coverage": "Cover 1", "game": "central"}]
+
+
+def test_a_plan_is_not_lost_when_a_book_of_one_play_is_saved():
+    for plan in ({"film": FILM}, {"opponent": "Central"}, {"log": [{"play": "smash"}]},
+                 {"calls": {"methods": ["boards"]}}):
+        file, unsaved = _saved(plan, {"name": "smash.json", "path": "smash.json", "kind": "play"})
+        assert file["kind"] == "book" and unsaved, plan
+    file, _ = _saved({"film": FILM})
+    back = Playbook.model_validate_json(file["text"])
+    assert [s.coverage for s in back.game_plan.film] == ["Cover 1"] and len(back.plays) == 1
+
+
+def test_film_on_a_blank_book_counts_as_unsaved():
+    file, unsaved = _saved({"film": FILM}, "blank")
+    assert file["kind"] == "book" and unsaved
+    assert _saved(None, "blank")[1] is False
+
+
+def test_one_play_with_an_empty_plan_still_saves_as_a_play():
+    from chalktalk.models import GamePlan
+    link = {"name": "smash.json", "path": "smash.json", "kind": "play"}
+    for plan in (None, {}, {"log": [], "calls": {}}, {"film": [], "opponent": None, "name": "Game plan"},
+                 GamePlan().model_dump(mode="json")):
+        file, unsaved = _saved(plan, link)
+        assert file["kind"] == "play" and not unsaved, plan
+
+
+_SLOW = ("const nap = ms => new Promise(r => setTimeout(r, ms)), els = {};"
+         " document.getElementById = id => els[id] || (els[id] = {innerHTML: '', textContent: ''});"
+         " book = __book; bookIndex = 0; play = book.plays[0];"
+         " renderAll = pushUndo = planEdited = toast = () => {};")
+
+
+def test_two_charts_added_at_once_are_both_kept():
+    """Each request carries the film from before it, so they have to take turns."""
+    kept = _js(_book(), _SLOW + "return (async () => {"
+               " globalThis.FileReader = class { readAsDataURL(f){ setTimeout(() => { this.result = 'x,eA=='; this.onload(); }, 1); } };"
+               " api = async (name, asked) => { const body = JSON.parse(JSON.stringify(asked));"      # as it is sent
+               "   await nap(body.name === 'a.csv' ? 30 : 5);"
+               "   if (body.name === 'bad.csv') throw new Error('no');"
+               "   return {film: [...((body.book.game_plan || {}).film || []), {game: body.name}], text: '', detail: ''}; };"
+               " await Promise.all([addFilm([{name: 'a.csv'}]), addFilm([{name: 'bad.csv'}]), addFilm([{name: 'b.csv'}])]);"
+               " return book.game_plan.film.map(s => s.game); })();")
+    assert kept == ["a.csv", "b.csv"]
+
+
+def test_film_goes_to_the_book_it_was_added_to():
+    film = _js(_book(), _SLOW + "return (async () => {"
+               " globalThis.FileReader = class { readAsDataURL(f){ setTimeout(() => { this.result = 'x,eA=='; this.onload(); }, 1); } };"
+               " api = async () => { await nap(15); return {film: [{game: 'a'}], text: '', detail: ''}; };"
+               " const adding = addFilm([{name: 'a.csv'}]); await nap(5);"
+               " book = Object.assign({}, book, {game_plan: null}); await adding;"
+               " return book.game_plan; })();")
+    assert film is None
+
+
+def test_a_coverage_never_lands_on_a_look_picked_after_it():
+    """The last thing the coach picked is what stays, whichever answer comes back first."""
+    out = _js(_book(), _SLOW + "return (async () => {"
+              " api = async (name, body) => { await nap(body.name === 'cover_1' ? 20 : 5);"
+              "   return {defense: {players: [], coverage: body.name}}; };"
+              " const look = {players: [], coverage: 'front', _key: 'A'}, other = {players: [], coverage: 'other', _key: 'B'};"
+              " play.defense = look; let asked = applyCoverage('cover_1'); play.defense = other; await asked;"
+              " const kept = play.defense.coverage;"
+              " play.defense = look; asked = [applyCoverage('cover_1'), applyCoverage('cover_3')]; await Promise.all(asked);"
+              " const last = play.defense.coverage, key = play.defense._key;"
+              " play.defense = look; await applyCoverage('cover_3'); await applyCoverage('cover_1');"
+              " return [kept, last, key, play.defense.coverage]; })();")
+    assert out == ["other", "cover_3", "A", "cover_1"]
+
+
+def test_the_game_panel_offers_coverages_not_front_descriptions():
+    from chalktalk.templates import coverages as CV, defense as DF
+    front = passing.smash().model_copy(update={"defense": DF.GOAL_LINE_64()})
+    assert "/" in front.defense.coverage
+    own = passing.smash().vs(DF.NICKEL_425(), CV.cover_3)
+    own = own.model_copy(update={"defense": own.defense.model_copy(update={"coverage": "Bronco"})})
+    for play, has in ((front, False), (own, True)):
+        names = _js(Playbook(name="b", plays=[play]), "book = __book; play = book.plays[0]; return looksToCall();")
+        assert (play.defense.coverage in names) is has and "Cover 3" in names
+
+
+def test_one_change_to_the_film_that_fails_does_not_stop_the_next():
+    said = _js(_book(), _SLOW + "return (async () => {"
+               " inFilmTurn(() => { throw new Error('a drawing error'); }).catch(() => {});"
+               " return inFilmTurn(() => 'ran'); })();")
+    assert said == "ran"

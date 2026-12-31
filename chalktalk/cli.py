@@ -9,6 +9,8 @@ playbook without writing any Python.
     chalk next week3.json --down 3 --distance 8 --at "opp 40" --look "Cover 3"
     chalk scout week3.json                        # the halftime report
     chalk check week3.json                        # what a coordinator would flag
+    chalk film week3.json central.csv -o week3.json    # chart their defense
+    chalk pressure week3.json                     # who is free on a blitz, and the throw
     chalk demo --out out/demo
 """
 from __future__ import annotations
@@ -58,6 +60,9 @@ def route_registry() -> dict[str, Callable]:
 def _resolve(reg: dict, key: str, kind: str):
     if key in reg:
         return reg[key]
+    exact = [k for k in reg if k.lower() == key.lower()]
+    if len(exact) == 1:
+        return reg[exact[0]]
     matches = [k for k in reg if key.lower() in k.lower()]
     if len(matches) == 1:
         return reg[matches[0]]
@@ -205,10 +210,14 @@ def cmd_render(args: argparse.Namespace) -> int:
 def cmd_show(args: argparse.Namespace) -> int:
     play = _build_play(args.play, args.formation, args.defense, args.flip,
                        getattr(args, "coverage", None))
-    print(play.describe())
+    print(_plain(play.describe()))
     if play.defense is not None and play.defense.has_assignments:
         print()
-        print(play.defense.describe())
+        print(_plain(play.defense.describe()))
+        from . import pressure
+        found = pressure.check(play)
+        if found is not None:
+            print(_plain(f"\nRush: {found.text()}"))
     return 0
 
 
@@ -408,6 +417,10 @@ def cmd_next(args: argparse.Namespace) -> int:
         raise SystemExit(f"That situation doesn't work: {str(e).splitlines()[0]}")
     picks = P.suggest(book, state, [] if args.fresh else None, k=args.k)
     print(_plain(state.label() + (f" vs {args.look}" if args.look else "")))
+    from . import film
+    seen = film.expect(book, state) if not args.look else None
+    if seen is not None:
+        print(_plain(seen.text()))
     if not picks:
         print("No play in the book fits this situation.")
     for i, s in enumerate(picks, 1):
@@ -463,6 +476,109 @@ def cmd_check(args: argparse.Namespace) -> int:
     print(_plain(f"{book.name}: " + (f"{len(notes)} to look at" if notes else "nothing to flag")))
     for note in notes:
         print(_plain(f"  - {note}"))
+    return 0
+
+
+def cmd_film(args: argparse.Namespace) -> int:
+    """What the other defense does, from charted film: read charts, and say it back."""
+    from . import film
+    words = {}
+    for word in args.word or []:
+        mine, eq, means = word.partition("=")
+        if not eq or not mine.strip() or not means.strip():
+            raise SystemExit(f"--word takes a name and what it means, like 'Bronco=Cover 4', not {word!r}")
+        words[mine.strip()] = film.coverage_name(means)
+        if words[mine.strip()] not in film.KNOWN:
+            raise SystemExit(f"No coverage called {means.strip()!r}. There is: {', '.join(film.KNOWN)}.")
+    paths = [_with_json(f) for f in args.files]
+    named = [p for p in paths if p.lower().endswith(".json")]
+    if len(named) > 1:
+        raise SystemExit("One playbook at a time; every other file is a chart.")
+    charts = [p for p in paths if p not in named]
+    book = _load_book(named[0]) if named else Playbook(name="Film", plays=[])
+    if args.game and len(charts) != 1:
+        raise SystemExit("--game names one chart; read them one at a time.")
+    for path in charts:
+        try:
+            got = film.load(path, odk=args.odk, words=words, flip_field=args.flip_field,
+                            **({"game": args.game} if args.game else {}))
+        except FileNotFoundError:
+            raise SystemExit(f"No such file: {path}")
+        except (OSError, ValueError) as e:
+            raise SystemExit(f"{os.path.basename(path)}: {e}")
+        over = film.replaces(book, got)
+        book, _ = film.add(book, got)
+        print(_plain(f"{got.game}: {got.text()}"))
+        if over:
+            print(_plain(f"  {over}"))
+        if got.ignored:
+            print(_plain(f"  Not used: {', '.join(got.ignored)}."))
+        for note in got.notes:
+            print(_plain(f"  {note}"))
+    if args.remove:
+        if args.remove not in dict(film.games(book)):
+            raise SystemExit(f"No game called {args.remove!r} on film. There is: "
+                             f"{', '.join(g for g, _ in film.games(book)) or 'none'}.")
+        book = film.remove(book, args.remove)
+        print(_plain(f"{args.remove}: removed."))
+    if words:
+        book = film.translate(book, words)
+    changed = bool(charts or args.remove or words)
+    if changed:
+        print()
+    r = film.report(book)
+    if not r.snaps:
+        print(_plain(f"{book.name}: no film yet. Add a chart: {_PROG} film {args.files[0]} chart.csv"))
+    else:
+        print(_plain(f"{r.snaps} snaps from {', '.join(r.games)}"))
+        for note in r.notes:
+            print(_plain(f"  {note}"))
+        print(f"\n  {'':<12} {'Snaps':>5}  Coverage")
+        for row in r.rows:
+            print(_plain(f"  {row.label:<12} {row.snaps:>5}  {row.mix() or 'not charted'}"))
+            if row.blitz is not None:
+                print(_plain(f"  {'':<18}  Pressure {row.blitz.text()}"
+                             + (f": {row.named()}" if row.pressures else "")))
+            if row.answers:
+                print(_plain(f"  {'':<18}  Beats it: {', '.join(row.answers[:4])}"))
+    if args.out:
+        book.save(args.out)
+        print(f"\nSaved: {os.path.abspath(args.out)}")
+    elif changed and named:
+        print(f"\nNot saved. Run with -o {named[0]} to keep it in the playbook.")
+    return 0
+
+
+def cmd_pressure(args: argparse.Namespace) -> int:
+    """Every pass against the stock pressures: who is free, and the hot throw."""
+    from . import pressure
+    look = _resolve(defense_registry(), args.defense, "defense")()
+    path = _with_json(args.file)
+    if os.path.exists(path) or path.lower().endswith(".json"):
+        book = _load_book(path)
+    else:
+        play = _resolve(play_registry(), args.file, "play")()
+        book = Playbook(name=play.name, plays=[play])
+    found = [(p, rushes) for p in book.plays if (rushes := pressure.against(p, look))]
+    if not found:
+        print(_plain(f"{book.name}: no passes to check. A run or an RPO blocks for the run."))
+        return 0
+    if len(book.plays) == 1:
+        print(_plain(f"{book.name} against {look.name}"))
+    else:
+        print(_plain(f"{book.name}: {len(found)} pass{'es' if len(found) > 1 else ''} against {look.name}"))
+    missing = []
+    for p, rushes in found:
+        if len(book.plays) > 1:
+            print(_plain(f"\n{p.name}"))
+        for name, c in rushes:
+            print(_plain(f"  {name:<13} {c.text()}"))
+            for fix in c.fixes:
+                print(_plain(f"  {'':<13} Try: {fix.text}"))
+        bad = [name for name, c in rushes if not c.answered]
+        if bad:
+            missing.append(f"{p.name} ({', '.join(bad)})")
+    print(_plain("\nNo answer: " + "; ".join(missing) if missing else "\nEvery pass has an answer."))
     return 0
 
 
@@ -639,6 +755,8 @@ Print and plan from a playbook
   next FILE.json      what to call next, and why
   scout FILE.json     the halftime report from the game log
   check FILE.json     what the game plan is missing
+  pressure FILE.json  each pass against a blitz: who is free, the hot throw
+  film FILE CHART     what their defense does, from a charted game
   draft FILE.json     fill the game plan's empty fields
 
 The play library
@@ -787,6 +905,29 @@ def build_parser() -> argparse.ArgumentParser:
     ck = sub.add_parser("check", help="what a coordinator would flag in a playbook's plan")
     ck.add_argument("file")
     ck.set_defaults(func=cmd_check)
+
+    pr = sub.add_parser("pressure", help="each pass against the stock pressures: who is free, "
+                                         "and the hot throw")
+    pr.add_argument("file", help="a playbook or play .json, or the name of a stock play")
+    pr.add_argument("-d", "--defense", default="NICKEL_425",
+                    help="the front they bring it from (default: NICKEL_425)")
+    pr.set_defaults(func=cmd_pressure)
+
+    fm = sub.add_parser("film", help="what the other defense does, from a charted game",
+                        description="Reads charts of the other defense (.csv or .xlsx, a row a snap) and says "
+                                    "what they do by situation. With a playbook .json first, the charts are "
+                                    "added to its game plan; save it with -o.")
+    fm.add_argument("files", nargs="+", metavar="FILE",
+                    help="a playbook .json, then any charts to add; or charts alone")
+    fm.add_argument("--game", help="what to call the chart (default: its file name)")
+    fm.add_argument("--odk", choices=["O", "D"], help="whose snaps to read when a chart marks both (default: D)")
+    fm.add_argument("--word", action="append", metavar="NAME=COVERAGE",
+                    help="what one of your coverage names means, like 'Bronco=Cover 4'; repeat for more")
+    fm.add_argument("--flip-field", action="store_true",
+                    help="the chart's yard lines are from the defense's side of the field")
+    fm.add_argument("--remove", metavar="GAME", help="take one game's film out of the playbook")
+    fm.add_argument("-o", "--out", help="where to save the playbook (nothing is saved without it)")
+    fm.set_defaults(func=cmd_film)
 
     dr = sub.add_parser("draft", help="fill a plan's blanks: series, call sheet, openers")
     dr.add_argument("file")
