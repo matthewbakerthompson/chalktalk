@@ -168,6 +168,32 @@ def play_view(session: Session, body: dict) -> dict:
     return views.play_view(Play.model_validate(body.get("play") or {}))
 
 
+def coverage(session: Session, body: dict) -> dict:
+    from . import views
+    return views.coverage(Play.model_validate(body.get("play") or {}), str(body.get("name") or ""))
+
+
+def pressure_fix(session: Session, body: dict) -> dict:
+    from . import views
+    return views.pressure_fix(Play.model_validate(body.get("play") or {}), body.get("fix") or {})
+
+
+def film_add(session: Session, body: dict) -> dict:
+    import base64
+    import binascii
+    from . import views
+    try:
+        data = base64.b64decode(str(body.get("data") or ""), validate=True)
+    except binascii.Error:
+        raise ValueError("That file didn't arrive whole. Try it again.") from None
+    return views.film_add(_book(body), str(body.get("name") or "Film"), data)
+
+
+def film_name(session: Session, body: dict) -> dict:
+    from . import views
+    return views.film_name(_book(body), str(body.get("name") or ""), str(body.get("means") or ""))
+
+
 def plan_view(session: Session, body: dict) -> dict:
     from . import views
     return views.plan_view(_book(body), _index(body, "script"))
@@ -298,6 +324,10 @@ ROUTES: dict[str, Callable[[Session, dict], dict]] = {
     "print_info": print_info,
     "call_order": call_order,
     "play_view": play_view,
+    "coverage": coverage,
+    "pressure_fix": pressure_fix,
+    "film_add": film_add,
+    "film_name": film_name,
     "plan_view": plan_view,
     "game_view": game_view,
     "draft": draft,

@@ -211,9 +211,11 @@ class Adjustment(BaseModel):
     def _apply_block(self, play: Play) -> Play:
         assert self.label
         from .templates.blocking import PASS_SET
-        return play.with_block(self.label, PASS_SET()).model_copy(
-            update={"protection": self.value or play.protection}
-        )
+        out = play.keep_in(self.label, PASS_SET())
+        name = self.value or play.protection
+        if name == "Max":                   # named for how many are in, whoever else is staying
+            name = f"Max - {sum(a.player.is_ol or a.is_blocking for a in out.assignments)} Man"
+        return out.model_copy(update={"protection": name})
 
     def _apply_release(self, play: Play) -> Play:
         assert self.label
@@ -302,8 +304,9 @@ def PROTECTION(scheme: str) -> Adjustment:
                       name=scheme, tags=["protection"], stamp_name=False)
 
 
-def MAX_PROTECT(label: str = "RB", scheme: str = "Max - 7 Man") -> Adjustment:
-    """Keep a back in to block."""
+def MAX_PROTECT(label: str = "RB", scheme: str = "Max") -> Adjustment:
+    """Keep a back in to block. The protection is named for how many that makes
+    ("Max - 6 Man") unless `scheme` gives it a name of your own."""
     return Adjustment(kind=AdjustmentKind.BLOCK, label=label, value=scheme,
                       name="Max", tags=["protection", "max"], stamp_name=False)
 

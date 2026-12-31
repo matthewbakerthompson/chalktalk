@@ -429,7 +429,8 @@ dialog.printdlg{max-width:min(660px,94vw)}
 .dpts{font-size:11px;font-weight:600;color:var(--accent);font-variant-numeric:tabular-nums}
 .dcard.held .dpts{color:var(--muted)}
 .dwhy{list-style:none;margin:6px 0 0;padding:0;font-size:11.5px;color:var(--ink-2);display:flex;flex-direction:column;gap:2px}
-.dwhy b{display:inline-block;min-width:26px;color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
+.dwhy li{display:flex}
+.dwhy b{flex:0 0 26px;color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
 .dwhy b.neg{color:var(--danger)}
 .dbr{margin-top:6px;font-size:11.5px;color:var(--muted);display:flex;flex-direction:column;gap:1px}
 .dbr b{color:var(--ink-2);font-weight:600}
@@ -683,6 +684,29 @@ dialog.plandlg[open]{display:flex;flex-direction:column}
 .pdraft{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
 .plan-notes{margin:10px 0 0;padding-left:18px;font-size:12px;color:var(--ink-2);display:flex;flex-direction:column;gap:2px}
 .pscroll{overflow-x:auto}
+.film-games{margin-top:10px}
+.film-games:empty,.plan-notes:empty{display:none}
+.film-games .chip b{font-weight:600;color:var(--muted);margin-left:5px;font-variant-numeric:tabular-nums}
+.plan-notes .sub{color:var(--muted)}
+.film-word{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--ink-2)}
+.film-word select{width:170px}
+.ftable{margin-top:12px}
+.ptable.ftable td{vertical-align:top;color:var(--ink-2)}
+.ftable td:nth-child(3){min-width:150px}
+.ptable.ftable td:first-child{color:var(--ink);font-weight:600;white-space:nowrap}
+.ftable .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ftable td:nth-child(4){min-width:112px}
+.ftable td:nth-child(5){min-width:240px}
+.ftable .share{white-space:nowrap}
+.ptable.ftable .few td{color:var(--muted);font-weight:400}
+.prush .bad{color:var(--danger)}
+.prush .note{margin-top:4px}
+.prush details{margin-top:4px;font-size:12px;color:var(--muted)}
+.prush summary{cursor:pointer}
+.prush ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;line-height:1.45}
+.prush li b{display:block;font-weight:600;color:var(--ink-2)}
+.prush .fixes{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+.prush .fixes button{height:auto;min-height:28px;padding:5px 9px;white-space:normal;text-align:left;justify-content:flex-start}
 .ptable{width:100%;border-collapse:collapse;font-size:12px}
 .ptable th{text-align:left;font-size:11px;color:var(--muted);font-weight:500;padding:4px 6px;border-bottom:1px solid var(--hair);white-space:nowrap}
 .ptable td{padding:4px 6px;border-bottom:1px solid var(--hair);vertical-align:middle}
@@ -947,6 +971,7 @@ dialog.plandlg[open]{display:flex;flex-direction:column}
       <div class="field"><label for="tags">Tags <span class="sub">comma separated</span></label>
         <input id="tags" autocomplete="off">
         <p class="note" id="pConcept" hidden></p></div>
+      <div class="field prush" id="pRush" hidden></div>
       <div class="grid2">
         <div><label for="installDay">Install day</label><input id="installDay" type="number" min="1" max="30"
           placeholder="1"></div>
@@ -1008,6 +1033,7 @@ dialog.plandlg[open]{display:flex;flex-direction:column}
         </div>
         <div class="dsit-row"><div class="seg sm" id="dMode" role="group" aria-label="Clock"></div>
           <select id="dLook" aria-label="The coverage they are showing" style="flex:1;min-width:120px"></select></div>
+        <p class="note" id="dFilm" style="margin:0" hidden></p>
       </div>
   
       <div class="dopt dscriptrow" id="dScriptRow" hidden><label for="dScript">Drive script</label><select id="dScript"></select></div>
@@ -1075,6 +1101,7 @@ dialog.plandlg[open]{display:flex;flex-direction:column}
 </dialog>
 
 <input type="file" id="fileInput" accept=".json,application/json" hidden>
+<input type="file" id="filmInput" accept=".csv,.tsv,.txt,.xlsx" multiple hidden>
 <dialog id="openDialog" class="opendlg" aria-labelledby="openTitle">
   <div class="dlg-head">
     <h2 id="openTitle">Open a playbook</h2>
@@ -1224,6 +1251,12 @@ dialog.plandlg[open]{display:flex;flex-direction:column}
           <button type="button" id="planUndoDraft" hidden>Undo the draft</button>
         </div>
         <ul class="plan-notes" id="planDraftNotes"></ul>
+        <h3>Their defense, from film</h3>
+        <p class="note pintro">A chart of their defense has a row for each snap, with the down, the distance and the front, coverage or blitz. A Hudl export and most staff spreadsheets read as they are (.csv or .xlsx). The planner then plays to what they show.</p>
+        <div class="pdraft" style="margin-top:0"><button type="button" id="filmAdd">Add a chart</button></div>
+        <div class="chips film-games" id="filmGames"></div>
+        <ul class="plan-notes" id="filmRead"></ul>
+        <div id="filmOut"></div>
       </section>
 
       <section class="pstep" data-step="series" hidden>
@@ -1570,71 +1603,23 @@ function eligibleReceivers(){
     .sort((a, b) => Math.abs(b.x) - Math.abs(a.x));
 }
 
-function matchMan(defenders){
-  const receivers = eligibleReceivers();
-  const out = {}, taken = new Set();
-  if (!receivers.length) return out;
-  for (const side of [1, -1]){
-    const ds = defenders.filter(d => (d.x >= 0 ? 1 : -1) === side)
-                        .sort((a,b) => Math.abs(b.x) - Math.abs(a.x));
-    const rs = receivers.filter(r => (r.x >= 0 ? 1 : -1) === side)
-                        .sort((a,b) => Math.abs(b.x) - Math.abs(a.x));
-    ds.forEach((d, i) => { if (rs[i]){ out[d.label] = rs[i].label; taken.add(rs[i].label); } });
-  }
-  for (const d of [...defenders].sort((a,b) => Math.abs(a.x) - Math.abs(b.x))){
-    if (out[d.label]) continue;
-    const options = receivers.filter(r => !taken.has(r.label));
-    if (!options.length){ out[d.label] = null; continue; }
-    const best = options.reduce((a, b) =>
-      Math.abs(a.x - d.x) <= Math.abs(b.x - d.x) ? a : b);
-    taken.add(best.label);
-    out[d.label] = best.label;
-  }
-  return out;
-}
-
-function applyCoverage(name){
+// A coverage on the defense, called by Python against the play on the field
+// (views.coverage), so man defenders take the receivers who are really there.
+let coverageAsked = 0;
+async function applyCoverage(name){
   if (!play.defense) return toast("Pick a defensive look first");
-  const byLook = CATALOG.coverage_calls[play.defense.name];
-  const call = byLook && byLook[name];
-  if (!call) return toast("No call for this look");
+  const page = play, look = play.defense, turn = ++coverageAsked;
+  let got;
+  try { got = await api("coverage", {play: exportPlay(), name}); }
+  catch(e){ return toast(e.message || "Couldn't call that coverage"); }
+  // The coach has turned the page, or picked another look or coverage, since.
+  if (play !== page || play.defense !== look || turn !== coverageAsked) return;
   pushUndo();
-  const meta = call.__meta__ || {};
-  const manDefenders = [];
-  for (const d of play.defense.players){
-    const assigned = call[d.label];
-    d.assignment = assigned ? clone(assigned) : null;
-    if (d.assignment && d.assignment.role === "man") manDefenders.push(d);
-  }
-  // Python picks the rat before it matches anybody, so do the same or the two
-  // sides hand back different (both legal) versions of the same call.
-  const spare = manDefenders.length - eligibleReceivers().length;
-  if (spare > 0 && !meta.pressure){
-    const inside = manDefenders.filter(d => LB.has(d.position));
-    if (inside.length){
-      const rat = inside.reduce((a, b) => Math.abs(a.x) <= Math.abs(b.x) ? a : b);
-      rat.assignment = {role:"robot", zone:"hole", side:0, covers:null,
-                        gap:null, path:[], note:null};
-      manDefenders.splice(manDefenders.indexOf(rat), 1);
-    }
-  }
-
-  const matchups = matchMan(manDefenders);
-  for (const d of manDefenders){
-    const target = matchups[d.label] || null;
-    d.assignment.covers = target;
-    if (!target){
-      // More coverage players than receivers. Python turns the odd man into a
-      // rat in the hole, or a rusher when the call is already a pressure.
-      d.assignment = meta.pressure
-        ? {role:"blitz", zone:null, side:1, covers:null, gap:"A", path:[], note:null}
-        : {role:"robot", zone:"hole", side:0, covers:null, gap:null, path:[], note:null};
-    }
-  }
-  play.defense.coverage = meta.coverage || null;
-  play.defense.pressure = meta.pressure || null;
+  const key = play.defense._key;
+  play.defense = got.defense;
+  if (key) play.defense._key = key;
   renderAll();
-  toast(meta.coverage || name.replace(/_/g, " "));
+  toast(play.defense.coverage || name.replace(/_/g, " "));
 }
 
 function applyScheme(name, direction){
@@ -1958,13 +1943,20 @@ function toggleRead(label, coverage){
 function coverageNames(){
   const out = [];
   const add = c => { if (c && !out.some(x => sameCoverage(x, c))) out.push(c); };
-  for (const look of Object.values(CATALOG.coverage_calls || {}))
-    for (const call of Object.values(look || {})) add((call.__meta__ || {}).coverage);
+  for (const call of Object.values(CATALOG.coverage_names || {})) add(call.coverage);
   const plan = (qbAssignment() || {}).qb;
   Object.keys((plan && plan.reads_vs) || {}).forEach(add);
   add(play.defense && play.defense.coverage);
   return out.sort((x, y) => x.localeCompare(y, undefined, {numeric: true}));
 }
+// What the Game panel can say they are in: the coverages, and one of a staff's
+// own when it is called on the field. A front with no call on it has a
+// description there instead ("Man / Cover 0").
+function looksToCall(){
+  const d = play.defense, front = d && !d.players.some(p => p.assignment) ? d.coverage : null;
+  return coverageNames().filter(c => !sameCoverage(c, front) || isCoverage(c));
+}
+const isCoverage = c => Object.values(CATALOG.coverage_names || {}).some(call => sameCoverage(call.coverage, c));
 let readsVs;                        // the coverage the play sheet is editing; null for the base order
 let readPick = false;               // tapping receivers on the field sets the order
 
@@ -2162,6 +2154,9 @@ function defs(){
 
 /* interactive overlay — never exported */
 function drawUI(g){
+  const free = el("g", {id:"free"});
+  drawFree(free);
+  g.appendChild(free);
   if (play.defense && layers.defense){
     for (const d of play.defense.players){
       const px = sx(d.x), py = sy(d.y);
@@ -2471,10 +2466,9 @@ function defenseKey(){
     k => CATALOG.defenses[k].name === play.defense.name) || null;
 }
 function coverageKey(){
-  const calls = play.defense && CATALOG.coverage_calls[play.defense.name];
-  if (!calls) return null;
-  return Object.keys(calls).find(k => {
-    const m = calls[k].__meta__ || {};
+  if (!play.defense) return null;
+  return Object.keys(CATALOG.coverage_names).find(k => {
+    const m = CATALOG.coverage_names[k];
     return (m.coverage || null) === (play.defense.coverage || null)
         && (m.pressure || null) === (play.defense.pressure || null);
   }) || null;
@@ -3012,12 +3006,51 @@ function renderPlayView(){
   if (!pv) return;
   $("pConcept").hidden = !pv.concept;
   $("pConcept").textContent = pv.concept || "";
+  renderPressure(pv.pressure);
   const auto = pv.auto;
   fillSelect($("pDiff"), [["1","Basic"],["2","Standard"],["3","Advanced"]],
     play.difficulty ? String(play.difficulty) : null, `Auto: ${auto.tier_name}`);
   $("pDiffWhy").textContent = `${auto.tier_name} (${auto.score} ${auto.score === 1 ? "point" : "points"})`
     + (auto.reasons.length ? `: ${auto.reasons.join(", ")}.` : ": simple assignments.")
     + (play.difficulty ? " Your setting stands, and the drive planner treats the play as repped." : "");
+}
+// A pass against the rush (chalktalk.pressure): what the defense on the field
+// brings, each stock pressure, and a change to the play when nothing answers one.
+let freeMen = [];                    // who comes free against the play on the field
+function renderPressure(rush){
+  const box = $("pRush"), open = !!box.querySelector("details[open]");
+  freeMen = rush && rush.now ? rush.now.free : [];
+  drawFree($("stage").querySelector("#free"));
+  box.hidden = !rush;
+  if (!rush) return;
+  box.innerHTML = `<label>Against pressure</label>`
+    + (rush.now ? `<p class="note${rush.now.bad ? " bad" : ""}">On the field: ${esc(rush.now.text)}</p>` : "")
+    + `<details${open ? " open" : ""}><summary${rush.stock.some(s => s.bad) ? ` class="bad"` : ""}>${esc(rush.summary)}</summary><ul>`
+    + rush.stock.map(s => `<li${s.bad ? ` class="bad"` : ""}><b>${esc(s.name)}</b>${esc(s.text)}</li>`).join("") + `</ul></details>`;
+  if (!rush.fixes.length) return;
+  const fixes = document.createElement("div");
+  fixes.className = "fixes";
+  for (const f of rush.fixes) fixes.appendChild(pick("", esc(f.text), () => fixPressure(f), "Make this change to the play"));
+  box.appendChild(fixes);
+}
+async function fixPressure(fix){
+  const page = play;
+  let got;
+  try { got = await api("pressure_fix", {play: exportPlay(), fix}); }
+  catch(e){ return toast(e.message || "Couldn't change the play"); }
+  if (play !== page) return;         // the coach has turned the page since
+  pushUndo();
+  play = normalizePlay(got.play);
+  selWp = -1; commit(); renderAll();
+  toast(fix.kind === "keep_in" ? `${fix.player} stays in` : `${fix.player} runs a slant`);
+}
+function drawFree(g){
+  if (!g) return;
+  while (g.firstChild) g.removeChild(g.firstChild);
+  if (!play.defense || !layers.defense) return;
+  for (const d of play.defense.players) if (freeMen.includes(d.label))
+    g.appendChild(el("circle", {cx:sx(d.x), cy:sy(d.y), r:17, fill:"none", stroke:"#fb7185",
+      "stroke-width":2, "stroke-dasharray":"4,4", "pointer-events":"none"}));
 }
 function renderMeta(){
   $("protection").value = play.protection || "";
@@ -3683,6 +3716,7 @@ const PRINT_KINDS = [
   ["qbcard", "QB card", "Coded wristband and line calls"],
   ["boards", "Sign boards", "The rack, the players' key, the signaler's sheet"],
   ["scout", "Halftime sheet", "What the log says: the numbers, the tendencies, what is left"],
+  ["opponent", "Opponent sheet", "What their defense does by situation, counted from film"],
 ];
 const LS_PRINT = "chalktalk.designer.print";
 const printOpts = {kind: "playbook", perRow: 2, sheetCols: 2, bandSize: "adult", bandCopies: 1, reps: 1, hashes: false};
@@ -3867,7 +3901,7 @@ function renderPlanner(){
   $("planBack").disabled = i === 0;
   $("planNext").textContent = i === PLAN_STEPS.length - 1 ? "Done" : "Next";
   if (!pv) return;                    // Python is answering: keep what is on screen
-  const draw = {series: renderPlanSeries, situations: renderPlanSituations, openers: renderPlanOpeners,
+  const draw = {game: renderPlanFilm, series: renderPlanSeries, situations: renderPlanSituations, openers: renderPlanOpeners,
                 drives: renderPlanDrives, calling: renderWordTable, check: renderPlanCheck}[planStep];
   if (draw) draw(pv);
   const n = book.plays.length, tagged = book.plays.filter(p => p.series || p.role).length;
@@ -3943,6 +3977,72 @@ function undoDraft(){
   book.plays = was.plays; book.game_plan = was.game_plan; play = book.plays[bookIndex];
   planDraftUndo = null; $("planUndoDraft").hidden = true; $("planDraftNotes").innerHTML = "";
   save(); renderAll(); toast("Draft undone");
+}
+
+// The opponent's defense, charted (chalktalk.film reads the file and counts).
+const FILM_FILE = /\.(csv|tsv|txt|xlsx)$/i;
+const fileBase64 = file => new Promise((done, fail) => {
+  const r = new FileReader();
+  r.onload = () => done(String(r.result).split(",")[1] || "");
+  r.onerror = () => fail(new Error("Couldn't read that file"));
+  r.readAsDataURL(file);
+});
+// Each request carries the film as it is and brings back all of it, so changes
+// take turns, and one that comes back to another book is dropped.
+let filmTurn = Promise.resolve();
+function inFilmTurn(change){
+  const on = book;
+  return filmTurn = filmTurn.catch(() => {}).then(() => book === on ? change(() => book === on) : null);
+}
+const addFilm = files => inFilmTurn(async here => {
+  const said = [];
+  for (const file of files){
+    try {
+      const data = await fileBase64(file);
+      if (!here()) return;
+      const got = await api("film_add", {book: exportBook(), name: file.name, data});
+      if (!here()) return;
+      gp().film = got.film;
+      said.push([got.text, got.detail]);
+    } catch(e){ said.push([`${file.name}: ${e.message || "couldn't read it"}`, ""]); }
+  }
+  $("filmRead").innerHTML = said.map(([text, detail]) =>
+    `<li>${esc(text)}${detail ? ` <span class="sub">${esc(detail)}</span>` : ""}</li>`).join("");
+  planEdited();
+});
+const nameCoverage = (name, means) => inFilmTurn(async here => {
+  let got;
+  try { got = await api("film_name", {book: exportBook(), name, means}); }
+  catch(e){ return toast(e.message || "Couldn't change that"); }
+  if (!here()) return;
+  gp().film = got.film;
+  $("filmRead").innerHTML = "";
+  planEdited(); toast(`${name} is ${means}`);
+});
+function renderPlanFilm(pv){
+  const f = pv.film, games = $("filmGames"), out = $("filmOut");
+  games.innerHTML = ""; out.innerHTML = "";
+  for (const [game, n] of f.games)
+    games.appendChild(pick("chip", `${esc(game)}<b>${n}</b> <span aria-hidden="true">×</span>`, () => inFilmTurn(() => {
+      gp().film = (gp().film || []).filter(s => (s.game || "Film") !== game);
+      $("filmRead").innerHTML = ""; planEdited(); toast(`${game} removed`);
+    }), `Remove ${game} from the film`));
+  if (!f.snaps) return;
+  if (f.notes.length) out.insertAdjacentHTML("beforeend", `<ul class="plan-notes">${f.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>`);
+  for (const [name, n] of f.unknown){
+    const row = document.createElement("label");
+    row.className = "film-word";
+    row.innerHTML = `<span>${esc(name)} (${n} ${n === 1 ? "snap" : "snaps"}) is</span><select><option value="">Pick what it means</option>`
+      + f.known.map(k => `<option>${esc(k)}</option>`).join("") + `</select>`;
+    row.querySelector("select").onchange = e => { if (e.target.value) nameCoverage(name, e.target.value); };
+    out.appendChild(row);
+  }
+  out.insertAdjacentHTML("beforeend", `<div class="pscroll"><table class="ptable ftable"><thead><tr><th>Situation</th><th class="num">Snaps</th>`
+    + `<th>Coverage</th><th>Pressure</th><th>Your calls that beat it</th></tr></thead><tbody>`
+    + f.rows.map(r => `<tr${r.few ? ` class="few" title="Too few snaps to go on"` : ""}><td>${esc(r.label)}</td><td class="num">${r.snaps}</td><td>${r.coverage.map(c => `<span class="share">${esc(c)}</span>`).join(", ")}</td>`
+      + `<td>${esc(r.pressure)}${r.named ? `<div class="sub">${esc(r.named)}</div>` : ""}</td><td>${esc(r.answers.slice(0, 4).join(", "))}</td></tr>`).join("")
+    + `</tbody></table></div><div class="pdraft"><button type="button" data-print="opponent">Print the opponent sheet</button></div>`);
+  out.querySelector("[data-print]").onclick = () => openPrint("opponent");
 }
 
 // Step 2: series and roles, play by play.
@@ -4313,7 +4413,7 @@ function renderDrive(){
   if (document.activeElement !== $("dYard")) $("dYard").value = driveYardNum(st.yard_line);
   setSeg($("dHash"), st.hash_mark || "M");
   setSeg($("dMode"), st.mode || "normal");
-  fillSelect($("dLook"), coverageNames().map(c => [c, `vs ${c}`]), st.look || null, "Any look");
+  fillSelect($("dLook"), looksToCall().map(c => [c, `vs ${c}`]), st.look || null, "Any look");
   const lock = !!st.over;
   for (const id of ["dDist", "dYard"]) $(id).disabled = lock;
 
@@ -4341,6 +4441,8 @@ function renderDrive(){
   const gv = gameView();
   if (!gv) return;                    // Python is answering: keep what is on screen
   $("dsitLabel").textContent = gv.label;
+  $("dFilm").hidden = !gv.film;
+  $("dFilm").textContent = gv.film || "";
 
   // the script's call, then the planner's picks
   const scripted = renderScripted(gv);
@@ -4563,14 +4665,26 @@ function addVariations(){
 let fileLink = null;         // {name, path, kind: "play" | "book", mtime}; path is null until Save knows where
 let fileSaved = null;        // the text last written to, or read from, that file
 
+// Whether the game plan has something in it, which a file of one play has no
+// place for: film, a game log, a setting that isn't the usual one.
+function planHolds(){
+  const holds = (v, usual) => {
+    if (v == null || v === "") return false;
+    if (Array.isArray(v)) return JSON.stringify(v) !== JSON.stringify(usual || []);
+    if (typeof v === "object") return Object.keys(v).some(k => holds(v[k], (usual || {})[k]));
+    return v !== usual;
+  };
+  return holds(book.game_plan, PLANDATA().defaults);
+}
+
 // What Save writes: the book, or a single play when that is all there is.
 function fileContent(){
-  const asBook = book.plays.length > 1 || (fileLink && fileLink.kind === "book");
+  const asBook = book.plays.length > 1 || (fileLink && fileLink.kind === "book") || planHolds();
   return {kind: asBook ? "book" : "play", text: asBook ? bookJson() : playJson()};
 }
 function fileUnsaved(){
   if (fileLink) return fileContent().text !== fileSaved;
-  return book.plays.length > 1 || !isPristine(play);
+  return book.plays.length > 1 || !isPristine(play) || planHolds();
 }
 
 // Asks the `chalk design` server on this machine to do something for the page.
@@ -4943,6 +5057,7 @@ function commands(){
   add("Play", "Make variations", () => openVary());
   add("Plan", "Build the game plan", () => openPlanner());
   add("Plan", "Script a drive", () => openPlanner("drives"));
+  add("Plan", "Add a chart of their defense", () => { openPlanner("game"); $("filmInput").click(); });
   add("Plan", "Print drive cards", () => openPrint("drivecards"));
   add("Plan", "Print the game plan", () => openPrint("gameplan"));
   add("Plan", "Print the QB card", () => openPrint("qbcard"));
@@ -5141,6 +5256,8 @@ function boot(){
   $("planNext").onclick = () => stepTo(1);
   $("planDraft").onclick = draftTheBook;
   $("planUndoDraft").onclick = undoDraft;
+  $("filmAdd").onclick = () => $("filmInput").click();
+  $("filmInput").onchange = e => { const files = [...e.target.files]; e.target.value = ""; addFilm(files); };
   $("planSitReset").onclick = () => { gp().sections = []; planEdited(); };
   $("planToDrive").onclick = () => { $("planDialog").close(); setDrive(true); };
   $("dScript").onchange = e => { gameScript = e.target.value === "" ? -1 : +e.target.value; renderDrive(); };
@@ -5199,7 +5316,7 @@ function boot(){
   $("stoppedReload").onclick = () => location.reload();
   $("fileInput").onchange = e => { const f = e.target.files && e.target.files[0];
     openFile(f); e.target.value = ""; };
-  // Drop a .json anywhere to open it. Row drags in the playbook carry text, not files.
+  // Drop a .json anywhere to open it, or a chart to add it to the plan. Row drags in the playbook carry text, not files.
   window.addEventListener("dragover", e => {
     if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault();
   });
@@ -5207,7 +5324,9 @@ function boot(){
     const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
     if (!f) return;
     e.preventDefault(); dismissWelcome();
-    openFile(f);
+    const charts = [...e.dataTransfer.files].filter(x => FILM_FILE.test(x.name));
+    if (charts.length){ openPlanner("game"); addFilm(charts); }
+    else openFile(f);
   });
   $("bookName").oninput = e => { book.name = e.target.value; save(); renderBook(); };
   $("bookTeam").oninput = e => { book.team = e.target.value || null; save(); };

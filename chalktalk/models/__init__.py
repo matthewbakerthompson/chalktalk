@@ -12,11 +12,11 @@ from .defense import (DefensePlayer, DefensePosition, DefensiveFormation,
 from .situation import Situation, Hash, Tempo, FieldZone, Distance
 from .field import Level, FieldSpec, field_for
 from .play import Play, PlayType, Playbook, play_slug
-from .gameplan import (GamePlan, Role, Mode, When, PlanSection, CallSystem,
+from .gameplan import (GamePlan, FilmSnap, Role, Mode, When, PlanSection, CallSystem,
                        CallMethod, DriveState, DriveScript, ScriptCall, Outcome, Snap)
 
 __all__ = [
-    "GamePlan", "Role", "Mode", "When", "PlanSection", "CallSystem",
+    "GamePlan", "FilmSnap", "Role", "Mode", "When", "PlanSection", "CallSystem",
     "CallMethod", "DriveState", "DriveScript", "ScriptCall", "Outcome", "Snap", "play_slug",
     "Point",
     "Player", "Position", "OL_POSITIONS", "SKILL_POSITIONS",

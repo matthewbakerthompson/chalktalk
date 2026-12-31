@@ -231,6 +231,25 @@ class Snap(BaseModel):
     tells: list[str] = []                     # what the defense showed on this snap
 
 
+class FilmSnap(BaseModel):
+    """
+    One snap of the opponent's defense, charted from film (`chalktalk.film`).
+    Anything that wasn't charted is None.
+    """
+    down: int = Field(ge=1, le=4)
+    distance: Optional[float] = Field(default=None, ge=0)
+    yard_line: Optional[int] = Field(default=None, ge=1, le=99)  # yards to the goal the offense is going to
+    hash_mark: Optional[Hash] = None
+    formation: Optional[str] = None           # what the offense was in
+    personnel: Optional[str] = None
+    front: Optional[str] = None
+    coverage: Optional[str] = None            # "Cover 3", or a staff's own name for one
+    blitz: Optional[bool] = None              # whether they brought pressure
+    pressure: Optional[str] = None            # what it was called: "Sam Fire"
+    rushers: Optional[int] = None
+    game: Optional[str] = None                # the chart it came from
+
+
 # Success thresholds: the percent of the yards to go a play needs on 1st, 2nd
 # and 3rd-4th down to keep the drive on schedule. The NFL figure is the DVOA
 # baseline, college is the standard college definition, and high school is
@@ -255,6 +274,7 @@ class GamePlan(BaseModel):
     drives: list[DriveScript] = []                   # drive patterns scripted in the week
     calls: CallSystem = CallSystem()
     log: list[Snap] = []
+    film: list[FilmSnap] = []                        # the opponent's defense, charted
     notes: list[str] = []
 
     @property
@@ -264,5 +284,5 @@ class GamePlan(BaseModel):
 
 __all__ = ["Role", "HELD_ROLES", "Mode", "When", "PlanSection", "DEFAULT_SECTIONS",
            "OPENERS_LABEL", "MODE_LABELS", "ZONES_WITH_DOWNS", "CallMethod", "CallSystem",
-           "DriveState", "ScriptCall", "DriveScript", "Outcome", "Snap", "SUCCESS_BY_LEVEL",
+           "DriveState", "ScriptCall", "DriveScript", "Outcome", "Snap", "FilmSnap", "SUCCESS_BY_LEVEL",
            "GamePlan"]

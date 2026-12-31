@@ -124,5 +124,13 @@ class QBPlan(BaseModel):
             return self.model_copy(update={"reads_vs": {**self.reads_vs, vs: list(labels)}})
         return self.model_copy(update={"reads": list(labels)})
 
+    def without(self, label: str) -> "QBPlan":
+        """The plan with a receiver out of every order: he is staying in to
+        block. An order with nobody left in it goes back to the base one."""
+        return self.model_copy(update={
+            "reads": [r for r in self.reads if r != label],
+            "reads_vs": {vs: left for vs, order in self.reads_vs.items()
+                         if (left := [r for r in order if r != label])}})
+
 
 __all__ = ["QBAction", "QBPlan"]

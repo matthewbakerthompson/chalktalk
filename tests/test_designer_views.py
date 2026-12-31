@@ -3,17 +3,20 @@ The designer's panels draw what Python works out (chalktalk/designer/views.py).
 Each view has to say exactly what `planner`, `difficulty` and `scout` say when
 a Python user calls them on the same book.
 """
+import base64
 import json
 
 import pytest
 
 from chalktalk import difficulty as D
 from chalktalk import planner as P
-from chalktalk import scout
-from chalktalk.catalog import passing, running
+from chalktalk import film, pressure, scout
+from chalktalk.catalog import passing, playaction, running
 from chalktalk.designer import server, views
-from chalktalk.models import DriveScript, DriveState, GamePlan, Outcome, Playbook, Role, Snap
+from chalktalk.models import (DefensiveFormation, DriveScript, DriveState, FilmSnap, GamePlan, Outcome, Play, Playbook,
+                              Role, Snap)
 from chalktalk.models import situation as S
+from chalktalk.templates import coverages as CV, defense as DF
 
 
 def tag(play, **kw):
@@ -193,6 +196,126 @@ def test_the_play_sheet_says_what_a_pass_attacks():
     assert views.play_view(running.inside_zone())["concept"] is None
 
 
+# ── a coverage on the field ───────────────────────────────────────────────────
+
+@pytest.mark.parametrize("name", sorted({**CV.COVERAGES, **CV.FRONTS}))
+def test_a_coverage_picked_on_the_page_is_pythons_call_against_this_play(name):
+    call = {**CV.COVERAGES, **CV.FRONTS}[name]
+
+    def jobs(defense):
+        return [(d.label, d.x, d.y, d.assignment and d.assignment.model_copy(update={"path": []}))
+                for d in defense.players]
+
+    for play in (playaction.pa_shot(), passing.smash(), passing.mesh_concept(), running.inside_zone()):
+        for look in (DF.NICKEL_425(), DF.THREE_FOUR_ODD(), DF.DIME_326()):
+            got = DefensiveFormation.model_validate(views.coverage(play.vs(look), name)["defense"])
+            want = play.vs(look, call).defense
+            assert jobs(got) == jobs(want)
+            assert (got.coverage, got.pressure) == (want.coverage, want.pressure)
+
+
+def test_an_all_out_blitz_on_the_page_leaves_the_corners_in_man():
+    got = views.coverage(playaction.pa_shot().vs(DF.NICKEL_425()), "zero_blitz")["defense"]
+    covers = {d["label"]: d["assignment"]["covers"] for d in got["players"]}
+    assert (covers["LCB"], covers["RCB"], covers["SS"]) == ("X", "Z", "Y")
+
+
+def test_a_coverage_needs_a_defense_and_a_name():
+    with pytest.raises(ValueError, match="Pick a defensive look first"):
+        views.coverage(passing.smash(), "cover_3")
+    with pytest.raises(ValueError, match="No coverage called"):
+        views.coverage(passing.smash().vs(DF.NICKEL_425()), "cover_9")
+
+
+# ── pressure on the play sheet ────────────────────────────────────────────────
+
+def _against(play, call, *args):
+    return play.vs(DF.NICKEL_425(), call, *args)
+
+
+def test_the_play_sheet_says_who_is_free():
+    zero = _against(passing.smash(), CV.zero_blitz)
+    got = views.play_view(zero)["pressure"]
+    found = pressure.check(zero)
+    assert got["now"] == {"text": found.text(), "bad": False, "free": found.free}
+    assert found.free == ["N"]
+    assert [(s["name"], s["text"]) for s in got["stock"]] == \
+        [(name, c.text()) for name, c in pressure.against(passing.smash())]
+    assert got["summary"] == "Has an answer to every stock pressure."
+
+
+def test_a_pass_with_no_answer_offers_changes_that_give_it_one():
+    shot = playaction.pa_shot()
+    got = views.play_view(shot)["pressure"]
+    assert got["now"] is None                       # no defense on the field
+    assert got["summary"] == "No answer to Zero."
+    assert [s["bad"] for s in got["stock"]] == [False, False, True]
+    assert got["fixes"] and got["fixes"][0]["text"] == "A slant by Y gets the ball out in time."
+    fixed = Play.model_validate(views.pressure_fix(shot, got["fixes"][0])["play"])
+    after = views.play_view(fixed)["pressure"]
+    assert after["summary"] == "Has an answer to every stock pressure." and after["fixes"] == []
+    # What is on the field comes first.
+    on_field = views.play_view(_against(shot, CV.zero_blitz))["pressure"]
+    assert on_field["now"]["bad"] and on_field["fixes"]
+
+
+def test_a_run_says_nothing_about_pressure():
+    assert views.play_view(running.inside_zone())["pressure"] is None
+    assert views.play_view(_against(running.inside_zone(), CV.zero_blitz))["pressure"] is None
+
+
+# ── the opponent's film ──────────────────────────────────────────────────────
+
+CHART = "PLAY,DN,DIST,COVERAGE,BLITZ\n" + "1,3,8,1,Sam Fire\n" * 5 + "2,1,10,Bronco,\n" * 4 + "3,4,1,3,\n"
+
+
+def _filmed():
+    got = views.film_add(_book(), "central.csv", CHART.encode())
+    book = _book()
+    plan = P.plan_of(book).model_copy(update={"film": [FilmSnap.model_validate(s) for s in got["film"]]})
+    return book.model_copy(update={"game_plan": plan}), got
+
+
+def test_a_chart_comes_back_as_snaps_the_page_keeps():
+    book, got = _filmed()
+    assert got["text"] == "central: 10 snaps read."
+    # What it means by Bronco is asked for in the builder, not said here.
+    assert len(got["film"]) == 10 and got["detail"] == "Not used: PLAY."
+    # A second game is added to the first; the plan it came from is untouched.
+    more = views.film_add(book, "east.csv", CHART.encode())
+    assert len(more["film"]) == 20 and len(book.game_plan.film) == 10
+    with pytest.raises(ValueError, match="No column for the down"):
+        views.film_add(book, "x.csv", b"a,b\n1,2\n")
+
+
+def test_the_plan_view_reports_the_film():
+    book, _ = _filmed()
+    seen, r = views.plan_view(book)["film"], film.report(book)
+    assert (seen["snaps"], seen["games"], seen["notes"]) == (10, [["central", 10]], r.notes)
+    assert seen["unknown"] == [["Bronco", 4]] and "Cover 3" in seen["known"]
+    row = next(x for x in seen["rows"] if x["label"] == "3rd & 7+")
+    assert (row["snaps"], row["few"], row["coverage"], row["pressure"], row["named"]) == \
+        (5, False, ["Cover 1 100%"], "5 of 5", "Sam Fire (5)")
+    assert next(x for x in seen["rows"] if x["label"] == "4th & short")["few"] is True
+    empty = views.plan_view(_book())["film"]
+    assert (empty["snaps"], empty["rows"], empty["games"]) == (0, [], [])
+
+
+def test_a_staffs_word_for_a_coverage_can_be_named_afterwards():
+    book, _ = _filmed()
+    named = [FilmSnap.model_validate(s) for s in views.film_name(book, "Bronco", "Cover 4")["film"]]
+    assert [s.coverage for s in named].count("Cover 4") == 4
+    assert not any(s.coverage == "Bronco" for s in named)
+
+
+def test_the_game_panel_says_what_to_expect_until_a_look_is_picked():
+    book, _ = _filmed()
+    third = DriveState(down=3, distance=8)
+    assert views.game_view(book, third)["film"] == film.expect(book, third).text()
+    assert views.game_view(book, third.model_copy(update={"look": "Cover 3"}))["film"] is None
+    assert views.game_view(_book(), third)["film"] is None
+
+
 # ── through the server ────────────────────────────────────────────────────────
 
 def test_the_server_answers_for_each_panel_and_reads_a_book_once(tmp_path):
@@ -205,5 +328,27 @@ def test_the_server_answers_for_each_panel_and_reads_a_book_once(tmp_path):
     assert server._book({"book": book}) is server._book({"book": json.loads(json.dumps(book))})
     assert server.ROUTES["advance"](session, {"state": state, "outcome": "gain", "gain": 12})["state"]["down"] == 1
     assert server.ROUTES["play_view"](session, {"play": book["plays"][0]})["auto"]["tier_name"]
+    data = base64.b64encode(CHART.encode()).decode()
+    filmed = server.ROUTES["film_add"](session, {"book": book, "name": "central.csv", "data": data})["film"]
+    assert len(filmed) == 10
+    book["game_plan"]["film"] = filmed
+    assert len(server.ROUTES["film_name"](session, {"book": book, "name": "Bronco", "means": "Cover 4"})["film"]) == 10
+    with pytest.raises(ValueError):
+        server.ROUTES["film_add"](session, {"book": book, "name": "central.csv", "data": "not base64!"})
+    seen = json.loads(passing.smash().vs(DF.NICKEL_425()).model_dump_json())
+    assert server.ROUTES["coverage"](session, {"play": seen, "name": "cover_3"})["defense"]["coverage"] == "Cover 3"
+    shot = json.loads(playaction.pa_shot().model_dump_json())
+    fix = server.ROUTES["play_view"](session, {"play": shot})["pressure"]["fixes"][0]
+    assert server.ROUTES["pressure_fix"](session, {"play": shot, "fix": fix})["play"]["assignments"]
     # a flag in the script index can't pick a script
     assert server.ROUTES["plan_view"](session, {"book": book, "script": True})["tree"] is None
+
+
+def test_adding_a_chart_over_another_of_the_same_name_says_so():
+    book, first = Playbook(name="b", plays=[passing.smash()]), "DN,DIST,COV\n1,10,3\n2,5,3\n"
+    got = views.film_add(book, "export.csv", first.encode())
+    book.game_plan = GamePlan(film=got["film"])
+    assert "took the place" not in views.film_add(book, "export.csv", first.encode())["detail"]
+    other = views.film_add(book, "export.csv", b"DN,DIST,COV\n3,8,1\n")
+    assert len(other["film"]) == 1
+    assert "This took the place of the chart already called export (2 snaps)." in other["detail"]

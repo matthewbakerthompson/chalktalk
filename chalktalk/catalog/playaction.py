@@ -46,7 +46,7 @@ def pa_cross(formation: Optional[Formation] = None) -> Play:
     """Play action Y-cross — the deep crosser behind a run-action linebacker."""
     f = formation or F.SINGLE_BACK_PRO_RIGHT()
     return (
-        _b(f).pass_pro(SC.max_protect(1, extras=("RB",)), "Max - 7 Man")
+        _b(f).pass_pro(SC.max_protect(1, extras=("RB",)), "Max - 6 Man")
         .routes(
             Y=R.OVER(stem=12, cross=18),
             X=R.FLY(depth=22),
@@ -68,7 +68,7 @@ def pa_shot(formation: Optional[Formation] = None) -> Play:
     """The safety came down. Take the top off."""
     f = formation or F.I_FORM_STRONG_RIGHT()
     return (
-        _b(f).pass_pro(SC.max_protect(1, extras=("FB", "RB")), "Max - 8 Man")
+        _b(f).pass_pro(SC.max_protect(1, extras=("FB", "RB")), "Max - 7 Man")
         .routes(
             Z=R.POST(stem=12, depth=22),
             X=R.FLY(depth=24),

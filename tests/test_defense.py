@@ -367,25 +367,42 @@ def test_pdf_draws_the_defense(tmp_path):
     assert path.stat().st_size > 1500
 
 
+def test_a_new_coverage_leaves_nothing_of_the_last_call():
+    base = D.NICKEL_425()
+    offense = F.SHOTGUN_TRIPS_RIGHT()
+    for first in (C.zero_blitz, C.cover_0, C.fire_zone):
+        for name, call in C.COVERAGES.items():
+            assert call(first(base, offense), offense) == call(base, offense), name
+        assert first(base, offense).clear_assignments().pressure is None
+    # A line game goes on top of a coverage, and keeps it.
+    gamed = C.line_game(C.cover_3(base))
+    assert (gamed.coverage, gamed.pressure) == ("Cover 3", "T-E Game")
+    assert C.line_game(C.fire_zone(base)).coverage == "3 Under 3 Deep"
+
+
 # ── Designer parity ───────────────────────────────────────────────────────────
 
-def test_designer_ships_a_call_for_every_look():
+def test_designer_knows_each_call_by_what_it_puts_on_the_defense():
+    """How the page tells which coverage is on: the same name on every front."""
     from chalktalk import designer
-    calls = designer.catalog()["coverage_calls"]
+    named = designer.catalog()["coverage_names"]
+    assert set(named) == set(C.COVERAGES)
     for fn in ALL_DEFENSES:
-        look = fn()
-        assert look.name in calls, look.name
-        assert set(calls[look.name]) >= set(C.COVERAGES) | set(C.FRONTS)
+        for key, call in C.COVERAGES.items():
+            look = call(fn(), F.SHOTGUN_TRIPS_RIGHT())
+            assert named[key] == {"coverage": look.coverage, "pressure": look.pressure}, (look.name, key)
 
 
 def test_designer_keeps_stunt_paths_but_drops_the_formulaic_ones():
-    from chalktalk import designer
-    calls = designer.catalog()["coverage_calls"]["4-3 Over"]
-    assert all("path" not in a for a in calls["cover_3"].values()
-               if isinstance(a, dict) and a.get("role") != "stunt")
-    stunts = [a for a in calls["line_game"].values()
-              if isinstance(a, dict) and a.get("role") == "stunt"]
-    assert stunts and all(a["path"] for a in stunts)
+    from chalktalk.designer import views
+    play = passing.smash().vs(D.FOUR_THREE_OVER())
+    roles = {}
+    for name in ("cover_3", "line_game"):
+        for d in views.coverage(play, name)["defense"]["players"]:
+            if d["assignment"]:
+                roles.setdefault(d["assignment"]["role"], []).append(d["assignment"]["path"])
+    assert all(roles.pop("stunt"))
+    assert roles and not any(path for paths in roles.values() for path in paths)
 
 
 def test_designer_mirrors_the_rush_formulas():

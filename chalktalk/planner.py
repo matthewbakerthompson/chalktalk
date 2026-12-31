@@ -26,7 +26,12 @@ The rules, in the order their reasons are listed:
     favorites   the coach's go-to calls, wherever they fit
     the look    with a coverage on the field, the plays written to beat it (by
                 their tags or their pass concept), and the ones the
-                quarterback has his own order against
+                quarterback has his own order against; when it is a pressure,
+                quick game, screens and whatever else has an answer to it, and
+                points off for a pass that leaves a man free with nothing quick
+    the film    with no coverage set, what the opponent has been charted playing
+                in this situation: the plays built to beat it, and quick game
+                and screens where they bring pressure (chalktalk.film)
     series      constraints, play-action and shots wait for their base; the
                 play whose tell the defense just showed is lifted
     same look   a pass from a formation the defense has seen run
@@ -54,6 +59,7 @@ from .models.gameplan import (DEFAULT_SECTIONS, HELD_ROLES, MODE_LABELS, OPENERS
                               ZONES_WITH_DOWNS, CallMethod, DriveScript, DriveState, GamePlan,
                               Mode, Outcome, PlanSection, Role, ScriptCall, Snap)
 from .models.play import Play, Playbook, PlayType
+from . import film, pressure
 
 KIND_POINTS = {"mode": 4, "down": 3, "zone": 3, "base": 0}
 # What beats what, in the tags the catalog already carries. A coverage the
@@ -75,6 +81,66 @@ def beats(p: Play, look: Optional[str]) -> bool:
     tags = BEATER_TAGS.get((look or "").strip().lower(), [])
     mine = beater_tags(p)
     return any(t in mine for t in tags)
+
+
+def _rush_reason(p: Play, look: str) -> Optional[tuple[int, str]]:
+    """What a play does about a pressure: points and a reason, or nothing for a
+    run, an RPO or a coverage that isn't a pressure. A fire zone can come from
+    either side, so the worse side counts."""
+    name = pressure.LOOKS.get(look.strip().lower())
+    if name is None:
+        return None
+    found = [c for _, c in pressure.against(p, only=name)]
+    if not found:
+        return None
+    if any(not c.answered for c in found):
+        return -3, f"Leaves a man free against {look.strip()}, with nothing quick to throw"
+    if found[0].verdict == "screen":
+        return 3, "A screen against pressure"
+    if found[0].verdict == "boot":
+        return None
+    throw = next((c.hot[0].text() for c in found if c.hot), None)
+    concept = concept_of(p)
+    if throw and concept is not None and concept.depth == "quick":
+        return 3, f"Quick game against pressure: hot to {throw}"
+    if any(c.free for c in found):
+        return 1, f"Has a throw against pressure: {throw}"
+    return 1, "Blocks up the pressure"
+
+
+def built_for(p: Play, look: str) -> bool:
+    """Whether a play is meant for a coverage: written to beat it (`beats`) or,
+    when the coverage is a pressure, quick game or a screen with an answer to it."""
+    if look.strip().lower() not in pressure.LOOKS:
+        return beats(p, look)
+    rush = _rush_reason(p, look)
+    return rush is not None and rush[0] >= 3
+
+
+def _stuck(p: Play, threat: "film.Threat") -> bool:
+    """Whether the pressure they come with leaves a man free and nothing quick to throw."""
+    return any(pressure.unanswered(p, only=kind) for kind in threat.kinds or [None])
+
+
+def _film_reasons(p: Play, seen: "film.Row") -> list[tuple[int, str]]:
+    """What a play does about what they usually do here."""
+    out: list[tuple[int, str]] = []
+    for s in seen.calls(film.OFTEN):
+        if beats(p, s.name):
+            out.append((2 if s.rate >= film.MOSTLY else 1,
+                        f"Beats {s.name}: they have played it {s.times()} {seen.where}"))
+            break
+    threat = seen.threat
+    if threat is not None:
+        concept = concept_of(p)
+        came = f"they {threat.says} {threat.share.times()} {seen.where}"
+        if p.play_type is PlayType.SCREEN:
+            out.append((2, f"A screen: {came}"))
+        elif _stuck(p, threat):
+            out.append((-2, f"Nothing quick to throw, and {came}"))
+        elif concept is not None and concept.depth == "quick":
+            out.append((2, f"Quick game: {came}"))
+    return out
 
 
 _ORD = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th"}
@@ -332,6 +398,14 @@ def draft(book: Playbook) -> Draft:
     return Draft(book=drafted.model_copy(update={"game_plan": plan}), notes=notes)
 
 
+def _some(names: list[str], most: int = 3) -> str:
+    """"A", "A and B", "A, B, C and 3 more"."""
+    shown = names[:most] if len(names) > most + 1 else names
+    rest = [f"{len(names) - len(shown)} more"] if len(shown) < len(names) else []
+    parts = shown + rest
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
 def check(book: Playbook) -> list[str]:
     """What a coordinator would want pointed out before the week's install."""
     plan = plan_of(book)
@@ -367,11 +441,26 @@ def check(book: Playbook) -> list[str]:
                    if not any(beats(p, look) for p in book.plays)]
         if missing:
             notes.append(f"Nothing in the book is written to beat {or_list(missing)}.")
+        charted = {row.label: row for row in film.rows(plan)[1:]}
         for section, ids in sections(book):
-            if section.title not in ("3rd & 4-6", "3rd & 7+") or not any(
-                    by_id[i].play_type is PlayType.PASS for i in ids):
+            if not any(by_id[i].play_type is PlayType.PASS for i in ids):
                 continue
-            gaps = [name for name, look in ANSWER_LOOKS if name not in missing
+            row, told = charted.get(section.title), set()
+            for s in row.calls(film.MOSTLY)[:1] if row else []:
+                if s.name in film.KNOWN and not any(built_for(by_id[i], s.name) for i in ids):
+                    told.add(s.name)
+                    notes.append(f"{row.lead} they have played {s.name} on {s.text()}, and nothing "
+                                 "you call there is built to beat it.")
+            threat = row.threat if row else None
+            if threat is not None:
+                stuck_here = [by_id[i].name for i in ids if _stuck(by_id[i], threat)]
+                if stuck_here:
+                    notes.append(f"{row.lead} they {threat.says} on {threat.share.text()}, and "
+                                 f"{_some(stuck_here)} {'has' if len(stuck_here) == 1 else 'have'} "
+                                 "nothing quick to throw when a man comes free.")
+            if section.title not in ("3rd & 4-6", "3rd & 7+"):
+                continue
+            gaps = [name for name, look in ANSWER_LOOKS if name not in missing and name not in told
                     and not any(beats(by_id[i], look) for i in ids)]
             if gaps:
                 notes.append(f"{section.title} has no answer to {or_list(gaps)}.")
@@ -379,6 +468,14 @@ def check(book: Playbook) -> list[str]:
                    or (concept_of(p) is not None and concept_of(p).depth == "quick")
                    for p in book.plays):
             notes.append("Nothing in the book answers pressure: no quick game and no screen.")
+    stuck: dict[str, list[str]] = {}
+    for p, missing in pressure.gaps(book):
+        for kind in dict.fromkeys(m.removesuffix(" Rt").removesuffix(" Lt") for m in missing):
+            stuck.setdefault(kind, []).append(p.name)
+    for kind, call in (("Fire Zone", "a fire zone"), ("Zero", "an all-out blitz")):
+        if kind in stuck:
+            notes.append(f"Nothing quick to throw when {call} leaves a man free: "
+                         f"{_some(stuck[kind])}.")
     calls = plan.calls
     if CallMethod.BOARDS in calls.methods:
         from .codes import BOARD_MEMORY, board_units
@@ -477,6 +574,13 @@ def _snap_gain(s: Snap) -> float:
 def suggest(book: Playbook, state: DriveState, log: Optional[list[Snap]] = None,
             k: int = 3, branches: bool = True) -> list[Suggestion]:
     """The next `k` calls for `state`, best first, each with its reasons."""
+    return _suggest(book, state, log, k, branches, {})
+
+
+def _suggest(book: Playbook, state: DriveState, log: Optional[list[Snap]], k: int,
+             branches: bool, rushes: dict) -> list[Suggestion]:
+    """`suggest`, with what each play does about the pressure on the field kept
+    in `rushes`: ranking the branches asks about the same plays again."""
     plan = plan_of(book)
     log = list(plan.log if log is None else log)
     if state.over:
@@ -510,6 +614,7 @@ def suggest(book: Playbook, state: DriveState, log: Optional[list[Snap]] = None,
     # What a scout has seen so far; the scout counts with this module's arithmetic.
     from .scout import against, report
     leaning = report(book, log).leaning
+    expected = film.expect(book, state) if not state.look else None
 
     out: list[Suggestion] = []
     for p in candidates:
@@ -534,6 +639,18 @@ def suggest(book: Playbook, state: DriveState, log: Optional[list[Snap]] = None,
         if state.look:
             if beats(p, state.look):
                 add(3, f"Beats {state.look}")
+            if p.id not in rushes:
+                rushes[p.id] = _rush_reason(p, state.look)
+            rush = rushes[p.id]
+            if rush:
+                add(*rush)
+        elif expected is not None:
+            key_ = (p.id, expected.label)
+            if key_ not in rushes:
+                rushes[key_] = _film_reasons(p, expected)
+            for pts, text in rushes[key_]:
+                add(pts, text)
+        if state.look:
             plan_qb = p.qb
             if plan_qb is not None and plan_qb.reads_against(state.look) != plan_qb.reads:
                 add(1, f"He has his own order vs {state.look}")
@@ -635,12 +752,12 @@ def suggest(book: Playbook, state: DriveState, log: Optional[list[Snap]] = None,
     top = out[:k]
     if branches:
         for s in top:
-            s.branches = _branches(book, state, log, s)
+            s.branches = _branches(book, state, log, s, rushes)
     return top
 
 
 def _branches(book: Playbook, state: DriveState, log: list[Snap],
-              first: Suggestion) -> list[Branch]:
+              first: Suggestion, rushes: dict) -> list[Branch]:
     """If the call gets most of the way, and if it gets nothing: what comes next."""
     if state.down > 2 or state.distance < 3:
         return []
@@ -652,7 +769,7 @@ def _branches(book: Playbook, state: DriveState, log: list[Snap],
         after = advance(state, Outcome.GAIN, gain)
         if after.over or after.down == 1:
             continue
-        nxt = suggest(book, after, log + [snap], k=1, branches=False)
+        nxt = _suggest(book, after, log + [snap], 1, False, rushes)
         if nxt:
             out.append(Branch(when=down_label(after.down, after.distance, after.yard_line),
                               play=nxt[0].play, call=nxt[0].call,

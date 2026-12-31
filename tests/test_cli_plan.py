@@ -154,3 +154,95 @@ def test_a_file_that_isnt_a_book_says_so(tmp_path):
         cli.main(["check", str(bad)])
     with pytest.raises(SystemExit, match="No such file"):
         cli.main(["scout", str(tmp_path / "missing.json")])
+
+
+def test_pressure_says_who_is_free_and_where_the_ball_goes(saved, capsys):
+    from chalktalk import pressure
+    from chalktalk.catalog import playaction
+    book = Playbook(name="Week 3", plays=[passing.smash(), playaction.pa_shot(), running.inside_zone()])
+    out = _run(capsys, "pressure", saved(book))
+    assert out.splitlines()[0] == "Week 3: 2 passes against Nickel 4-2-5"
+    for play in book.plays[:2]:
+        for name, found in pressure.against(play):
+            assert f"{name:<13} {found.text()}" in out
+    assert "Try: A slant by Y gets the ball out in time." in out
+    assert out.splitlines()[-1] == f"No answer: {book.plays[1].name} (Zero)"
+    assert "Inside Zone" not in out
+
+
+def test_pressure_takes_a_stock_play_and_another_front(capsys):
+    out = _run(capsys, "pressure", "stick", "-d", "dime_416")
+    assert out.splitlines()[0] == "Stick against Dime 4-1-6"
+    assert out.splitlines()[-1] == "Every pass has an answer."
+    assert "no passes" in _run(capsys, "pressure", "inside_zone").lower()
+
+
+def test_show_says_how_the_rush_is_handled(capsys):
+    out = _run(capsys, "show", "smash", "-d", "nickel_425", "--coverage", "zero_blitz")
+    assert "Rush: 5 to block, 6 coming: N is free. Hot: X on the hitch." in out
+    assert "Rush:" not in _run(capsys, "show", "inside_zone", "-d", "NICKEL_BEAR")
+
+
+CHART = ("ODK,DN,DIST,COVERAGE,BLITZ\n" + "D,3,8,1,Sam Fire\n" * 5 + "D,3,8,Bronco,\n"
+         + "D,1,10,3,\n" * 6 + "K,4,3,,\n")
+
+
+def test_film_reads_a_chart_by_itself(capsys, tmp_path):
+    chart = tmp_path / "central.csv"
+    chart.write_text(CHART, encoding="utf-8")
+    out = _run(capsys, "film", chart)
+    assert "central: 12 snaps read, 1 row left out" in out
+    assert "Not used: " not in out
+    assert "Counted, but not a coverage the planner knows: Bronco (1)." in out
+    assert "They bring pressure on 3rd & 7+: 5 of 6, against 5 of 12 overall." in out
+    assert "3rd & 7+         6  Cover 1 83%, Bronco 17%" in out
+
+
+def test_film_goes_into_the_book_only_when_told(saved, capsys, tmp_path):
+    chart = tmp_path / "central.csv"
+    chart.write_text(CHART, encoding="utf-8")
+    path = saved(_book())
+    out = _run(capsys, "film", path, chart, "--word", "Bronco=Cover 4")
+    assert "Not saved" in out and "Cover 4 17%" in out
+    assert Playbook.load(str(path)).game_plan.film == []
+    _run(capsys, "film", path, chart, "--game", "Week 1", "-o", path)
+    book = Playbook.load(str(path))
+    assert [s.game for s in book.game_plan.film] == ["Week 1"] * 12
+    # With no chart it reads back what is there, and the planner uses it.
+    assert "12 snaps from Week 1" in _run(capsys, "film", path)
+    out = _run(capsys, "next", path, "--down", 3, "--distance", 8)
+    assert "On 3rd & 7+ they have played Cover 1 on 5 of 6 and Bronco on 1, with pressure on 5." in out
+    assert "they have played it 5 times in 6 on 3rd & 7+" in out
+    assert _run(capsys, "film", path, "--remove", "Week 1", "-o", path)
+    assert Playbook.load(str(path)).game_plan.film == []
+
+
+def test_film_says_what_is_wrong(saved, tmp_path):
+    bad = tmp_path / "notes.csv"
+    bad.write_text("a,b\n1,2\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="notes.csv: No column for the down"):
+        cli.main(["film", str(bad)])
+    with pytest.raises(SystemExit, match="No such file"):
+        cli.main(["film", str(tmp_path / "gone.csv")])
+    with pytest.raises(SystemExit, match="No game called 'Week 9'"):
+        cli.main(["film", str(saved(_book())), "--remove", "Week 9"])
+    with pytest.raises(SystemExit, match="Bronco=Cover 4"):
+        cli.main(["film", str(bad), "--word", "Bronco"])
+
+
+def test_film_words_are_read_the_way_a_chart_is(tmp_path, capsys):
+    chart = tmp_path / "central.csv"
+    chart.write_text(CHART, encoding="utf-8")
+    assert _run(capsys, "film", chart, "--word", "Bronco=cover 4") == _run(capsys, "film", chart, "--word", "Bronco=Cover 4")
+    with pytest.raises(SystemExit, match="No coverage called 'Stallion'"):
+        cli.main(["film", str(chart), "--word", "Bronco=Stallion"])
+
+
+def test_film_says_when_one_chart_replaces_another(tmp_path, capsys):
+    paths = []
+    for folder, text in (("north", CHART), ("east", "DN,DIST,COV\n1,10,3\n")):
+        (tmp_path / folder).mkdir()
+        paths.append(tmp_path / folder / "export.csv")
+        paths[-1].write_text(text, encoding="utf-8")
+    assert "This took the place of the chart already called export" in _run(capsys, "film", *paths)
+    assert "took the place" not in _run(capsys, "film", paths[0], paths[0])

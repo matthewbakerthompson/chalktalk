@@ -90,3 +90,10 @@ def test_situations_read_the_same_in_both():
     js = _js(_book(), f"return {payload}.map(s => sitDescribe(s));")
     assert js == [s.describe() for s in sits]
 
+
+def test_the_print_list_on_the_page_is_the_one_python_prints():
+    import re
+    from chalktalk import paper
+    block = designer.build().split("const PRINT_KINDS = [", 1)[1].split("\n];", 1)[0]
+    listed = re.findall(r'\["(\w+)", "([^"]+)", "([^"]+)"\]', block)
+    assert [(k, (title, what)) for k, title, what in listed] == list(paper.KINDS.items())

@@ -138,6 +138,14 @@ class Play(BaseModel):
         ]
         return self.model_copy(update={"assignments": new_assignments})
 
+    def keep_in(self, label: str, block: "Block") -> "Play":
+        """Return a copy with a receiver staying in to block, and out of the
+        quarterback's reads."""
+        kept = self.with_block(label, block)
+        return kept.model_copy(update={"assignments": [
+            a if a.qb is None else a.model_copy(update={"qb": a.qb.without(label)})
+            for a in kept.assignments]})
+
     def with_scheme(self, blocks: dict[str, "Block"],
                     protection: Optional[str] = None) -> "Play":
         """Apply a whole-line scheme; labels not on the field are ignored."""

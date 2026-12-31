@@ -104,7 +104,7 @@ def catalog() -> dict:
         # Coverage calls, precomputed per defensive look. Paths are left out —
         # the browser rebuilds them with the same formulas — and man match-ups
         # are filled in against whatever offense is on the field.
-        "coverage_calls": _coverage_calls(),
+        "coverage_names": _coverage_names(),
         "motions": list(_MOTION_PRESETS),
         "qb_actions": {
             name: {str(d): _qb_sample(fn, d).model_dump(mode="json")
@@ -146,34 +146,17 @@ def catalog() -> dict:
     }
 
 
-def _coverage_calls() -> dict:
+def _coverage_names() -> dict:
     """
-    {defense name: {coverage: {label: assignment}}} with paths stripped.
-
-    Zone landmarks and man match-ups are the parts the browser cannot work out
-    for itself; rush and blitz paths are pure formulas, so they are rebuilt on
-    the other side rather than shipped eleven times per look.
+    {call: {coverage, pressure}}: what each coverage call writes on a defense,
+    which is how the page knows the one that is on. The call itself is made in
+    Python against the play on the field (`views.coverage`).
     """
     from ..templates import coverages as CV, defense as D
-
-    out: dict[str, dict] = {}
-    for name, build in _uppercase_builders(D).items():
-        look = build()
-        calls: dict[str, dict] = {}
-        for coverage_name, coverage in {**CV.COVERAGES, **CV.FRONTS}.items():
-            assigned = coverage(look)
-            calls[coverage_name] = {
-                p.label: {
-                    k: v for k, v in p.assignment.model_dump(mode="json").items()
-                    # Stunt loops are hand-shaped; everything else is a formula.
-                    if k != "path" or p.assignment.role.value == "stunt"
-                }
-                for p in assigned.players if p.assignment
-            }
-            calls[coverage_name]["__meta__"] = {
-                "coverage": assigned.coverage, "pressure": assigned.pressure,
-            }
-        out[look.name] = calls
+    out = {}
+    for name, call in CV.COVERAGES.items():
+        look = call(D.NICKEL_425())
+        out[name] = {"coverage": look.coverage, "pressure": look.pressure}
     return out
 
 

@@ -1,6 +1,6 @@
 """
 The game plan on paper: drive cards, the staff's master, the quarterback's
-card, sign boards and the halftime sheet.
+card, sign boards, the halftime sheet and the opponent sheet.
 
 Each takes a playbook with its `GamePlan` and returns one printable HTML page
 in the same look as the rest of `sheets.py`. The coded sheets also take what
@@ -463,5 +463,46 @@ def halftime_html(book: "Playbook", log=None) -> str:
                  ".cols{column-count:2;column-gap:20px}")
 
 
+# ── the opponent ──────────────────────────────────────────────────────────────
+
+def opponent_html(book: "Playbook") -> str:
+    """What the other defense does in each part of the call sheet, counted from film."""
+    from .. import film
+    from ..planner import plan_of
+    plan, r = plan_of(book), film.report(book)
+    title = plan_title(plan)
+    if not r.snaps:
+        return _page(f"{title} - Opponent", _header(title, ["Their defense"])
+                     + "<p>No film yet. Add a chart of their defense to the game plan.</p>" + _footer())
+
+    def shares(items) -> str:
+        return ", ".join(f"<span class=\"share\">{_e(s.name)} {round(100 * s.rate)}%</span>" for s in items)
+
+    rows = []
+    for row in r.rows:
+        came = f"{row.blitz.n} of {row.blitz.of}" if row.blitz is not None else ""
+        named = row.named()
+        few = " class=\"few\"" if row.snaps < film.MIN_SNAPS else ""
+        rows.append(
+            f"<tr{few}><td class=\"call\">{_e(row.label)}</td><td class=\"n\">{row.snaps}</td>"
+            f"<td>{shares(row.coverages[:3])}</td><td>{_e(came)}"
+            + (f"<div class=\"note\">{_e(named)}</div>" if named else "")
+            + f"</td><td>{shares(row.fronts[:2])}</td><td>{_e(', '.join(row.answers[:4]))}</td></tr>")
+    notes = ("<div class=\"section\"><h2>What stands out</h2><ol>" + "".join(
+        f"<li><span></span><span>{_e(n)}</span></li>" for n in r.notes) + "</ol></div>") if r.notes else ""
+    table = ("<div class=\"section\"><h2>By situation</h2><table><thead><tr><th>Situation</th>"
+             "<th class=\"n\">Snaps</th><th>Coverage</th><th>Pressure</th><th>Front</th>"
+             "<th>Your calls that beat it</th></tr></thead><tbody>" + "".join(rows)
+             + "</tbody></table></div>")
+    n = len(r.games)
+    return _page(f"{title} - Opponent",
+                 _header(title, ["Their defense, from film"],
+                         [book.team or "", f"{r.snaps} snaps from {n} game{'' if n == 1 else 's'}",
+                          ", ".join(r.games) if n <= 4 else ""])
+                 + notes + table
+                 + _footer(f"Counted from charted film. A row in grey has under {film.MIN_SNAPS} snaps, too few to go on."),
+                 ".share{white-space:nowrap}.few td,.few td.call{color:#94a3b8;font-weight:400}")
+
+
 __all__ = ["plan_title", "drive_cards_html", "game_plan_html", "qb_card_html",
-           "sign_boards_html", "halftime_html", "symbol_svg", "signal_rule", "line_rule"]
+           "sign_boards_html", "halftime_html", "opponent_html", "symbol_svg", "signal_rule", "line_rule"]
